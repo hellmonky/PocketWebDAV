@@ -1,0 +1,402 @@
+package dev.mobilewebdav;
+
+import android.Manifest;
+import android.annotation.SuppressLint;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.DocumentsContract;
+import android.provider.Settings;
+import android.text.InputType;
+import android.view.View;
+import android.view.WindowInsets;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.ImageView;
+import android.widget.ImageButton;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+import dev.mobilewebdav.core.WebDavServer;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+@SuppressLint("SetTextI18n")
+public final class MainActivity extends Activity {
+    private static final int PICK_TREE = 10, NOTIFICATIONS = 11;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final ExecutorService io = Executors.newSingleThreadExecutor();
+    private ShareConfig config;
+    private Ui ui;
+    private LinearLayout setupPage, sharingPage, folderList, devices, disabledDevices, addressList;
+    private ScrollView scroll;
+    private TextView state, error, accountName, accountPassword, connectedTitle, disabledTitle;
+    private Ui.TrafficTable statistics;
+    private EditText username, password, port;
+    private Button toggle, select;
+    private ImageButton revealPassword;
+    private boolean showSharingPassword;
+    private boolean selecting, sharingVisible, pendingStart;
+    private String deviceRows = "";
+    private String networkRows = "";
+    private final Runnable tick = new Runnable() {
+        @Override public void run() { render(); handler.postDelayed(this, 1000); }
+    };
+
+    @Override public void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        config = ShareConfig.load(this);
+        ServerState.restoreAccess(this);
+        ui = new Ui(this);
+        buildUi();
+    }
+    static void applyInsets(View view) {
+        view.setOnApplyWindowInsetsListener((v, insets) -> {
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.ime());
+                v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+            } else v.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
+                    insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+            return insets;
+        });
+    }
+    private void buildUi() {
+        LinearLayout root = ui.column();
+        applyInsets(root);
+        LinearLayout header = ui.column();
+        header.setPadding(ui.dp(20), ui.dp(12), ui.dp(20), ui.dp(12));
+        header.setBackgroundColor(Color.WHITE);
+        LinearLayout titleRow = ui.row();
+        titleRow.setMinimumHeight(ui.dp(52));
+        LinearLayout titleText = ui.column(); titleText.setId(R.id.header_text);
+        TextView brand = ui.text("口袋 WebDAV", 22, Ui.INK);
+        brand.setId(R.id.brand_title);
+        brand.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        titleText.addView(brand);
+        ui.gap(titleText, 5);
+        state = ui.text("● 尚未共享", 13, Ui.MUTED); state.setId(R.id.pinned_status);
+        titleText.addView(state);
+        titleRow.addView(titleText, new LinearLayout.LayoutParams(0, -2, 1));
+        toggle = ui.button(getString(R.string.start_share), true);
+        toggle.setId(R.id.share_toggle); toggle.setMinWidth(0); toggle.setTextSize(14);
+        LinearLayout.LayoutParams action = new LinearLayout.LayoutParams(ui.dp(104), ui.dp(48));
+        action.leftMargin = ui.dp(12);
+        titleRow.addView(toggle, action);
+        toggle.setOnClickListener(v -> {
+            if (ServerState.running || ServerState.starting) {
+                stopService(new Intent(this, WebDavService.class)); handler.postDelayed(this::render, 100);
+            } else beginShare();
+        });
+        header.addView(titleRow);
+        error = ui.text("", 13, 0xFFB3261E); header.addView(error);
+        root.addView(header);
+        scroll = new ScrollView(this);
+        scroll.setId(R.id.page_scroll); scroll.setFillViewport(true);
+        LinearLayout pages = ui.column();
+        pages.setPadding(ui.dp(20), ui.dp(16), ui.dp(20), ui.dp(20));
+        scroll.addView(pages); root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        setupPage = ui.column(); setupPage.setId(R.id.setup_page); pages.addView(setupPage);
+        sharingPage = ui.column(); sharingPage.setId(R.id.sharing_page); pages.addView(sharingPage);
+        buildSetup();
+        buildSharing();
+        setContentView(root); root.requestApplyInsets();
+        render();
+    }
+    private void buildSetup() {
+        LinearLayout folders = ui.card(setupPage);
+        ui.title(folders, "共享目录");
+        folderList = ui.column(); folderList.setId(R.id.folder_list); folders.addView(folderList);
+        select = ui.button(getString(R.string.select_folder), false); select.setId(R.id.add_folder);
+        select.setOnClickListener(v -> pickFolder()); folders.addView(select);
+        renderFolders();
+
+        LinearLayout login = ui.card(setupPage);
+        ui.title(login, "用户认证");
+        username = ui.field(config.username, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS, R.id.username);
+        ui.formRow(login, "用户名", username);
+        password = ui.field(config.password, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD, R.id.password);
+        ImageButton showPassword = ui.icon(R.drawable.ic_eye, "显示密码");
+        showPassword.setId(R.id.show_setup_password);
+        showPassword.setOnClickListener(v -> {
+            boolean visible = !showPassword.isActivated();
+            showPassword.setActivated(visible); Ui.passwordVisible(password, visible);
+            showPassword.setImageResource(visible ? R.drawable.ic_eye_off : R.drawable.ic_eye);
+            showPassword.setContentDescription(visible ? "隐藏密码" : "显示密码");
+        });
+        ui.formRow(login, "密码", password, showPassword);
+        port = ui.field(Integer.toString(config.port), InputType.TYPE_CLASS_NUMBER, R.id.port);
+        ui.formRow(login, "端口", port);
+    }
+    private void renderFolders() {
+        folderList.removeAllViews();
+        if (config.folders.isEmpty()) folderList.addView(ui.text(getString(R.string.empty_folder), 16, Ui.MUTED));
+        for (SharedFolder folder : config.folders) {
+            if (folderList.getChildCount() > 0) ui.divider(folderList);
+            LinearLayout entry = ui.column();
+            ImageButton remove = ui.icon(R.drawable.ic_remove, "移除 " + folder.mountName);
+            remove.setOnClickListener(v -> removeFolder(folder));
+            ui.heading(entry, folder.mountName, remove);
+            TextView path = ui.text(folder.displayPath, 14, Ui.INK);
+            path.setTextIsSelectable(true); entry.addView(path);
+            folderList.addView(entry);
+        }
+    }
+    private void buildSharing() {
+        LinearLayout connection = ui.card(sharingPage);
+        ImageButton refresh = ui.icon(R.drawable.ic_refresh, getString(R.string.refresh_addresses));
+        refresh.setId(R.id.refresh_addresses);
+        refresh.setOnClickListener(v -> { updateAddresses(); toast("地址已刷新"); });
+        ui.heading(connection, "连接信息", refresh);
+        addressList = ui.column(); connection.addView(addressList);
+        accountName = ui.valueRow(connection, "用户名", config.username, R.id.connection_username);
+        revealPassword = ui.icon(R.drawable.ic_eye, "显示密码"); revealPassword.setId(R.id.show_password);
+        revealPassword.setOnClickListener(v -> { showSharingPassword = !showSharingPassword; updateAccount(); });
+        accountPassword = ui.valueRow(connection, "密码", "••••••••", R.id.connection_password, revealPassword);
+        Button qr = ui.button("连接二维码", true); qr.setId(R.id.show_qr);
+        qr.setOnClickListener(v -> showQr()); connection.addView(qr);
+        Button copyAddress = ui.button(getString(R.string.copy_address), false);
+        copyAddress.setOnClickListener(v -> chooseAddress(address -> copy("WebDAV 地址", address)));
+        Button copyConfig = ui.button(getString(R.string.copy_configuration), false);
+        copyConfig.setOnClickListener(v -> chooseAddress(address -> copy("WebDAV 连接配置",
+                "类型：WebDAV\n协议：HTTP\n地址：" + address + "\n路径：/\n用户名：" + config.username + "\n密码：" + config.password)));
+        ui.actions(connection, copyAddress, copyConfig);
+        updateAddresses();
+
+        LinearLayout network = ui.card(sharingPage);
+        ui.title(network, "热点与后台运行").setId(R.id.settings_title);
+        Button hotspot = ui.button(getString(R.string.hotspot_settings), false);
+        hotspot.setOnClickListener(v -> openSettings(new Intent("android.settings.TETHER_SETTINGS"),
+                new Intent(Settings.ACTION_WIRELESS_SETTINGS)));
+        Button battery = ui.button(getString(R.string.battery_settings), false);
+        battery.setOnClickListener(v -> openSettings(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+                new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()))));
+        ui.actions(network, hotspot, battery);
+
+        LinearLayout monitor = ui.card(sharingPage);
+        ui.title(monitor, "共享状态");
+        statistics = ui.new TrafficTable(R.id.statistics, true); monitor.addView(statistics);
+        connectedTitle = ui.text("已连接设备", 16, Ui.INK);
+        connectedTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD); sharingPage.addView(connectedTitle);
+        ui.gap(sharingPage, 10);
+        devices = ui.column(); devices.setId(R.id.devices); sharingPage.addView(devices);
+        disabledTitle = ui.text("已禁用设备", 16, Ui.INK);
+        disabledTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD); sharingPage.addView(disabledTitle);
+        disabledDevices = ui.column(); disabledDevices.setId(R.id.disabled_devices); sharingPage.addView(disabledDevices);
+        Button logs = ui.button("详细日志", true); logs.setId(R.id.open_logs);
+        logs.setOnClickListener(v -> startActivity(new Intent(this, LogsActivity.class))); sharingPage.addView(logs);
+    }
+    private void pickFolder() {
+        if (ServerState.running || ServerState.starting || selecting) return;
+        config = formConfig(); config.save(this);
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                        | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+        if (!config.folders.isEmpty()) intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI,
+                config.folders.get(config.folders.size() - 1).tree);
+        try { startActivityForResult(intent, PICK_TREE); }
+        catch (RuntimeException e) { toast("系统文件选择器不可用，请检查手机的文件管理应用"); }
+    }
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request != PICK_TREE || result != RESULT_OK || data == null || data.getData() == null) return;
+        Uri tree = data.getData();
+        for (SharedFolder folder : config.folders) if (folder.tree.equals(tree)) { toast("此目录已添加"); return; }
+        try {
+            if ((data.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION) == 0) throw new SecurityException("No read grant");
+            getContentResolver().takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        } catch (SecurityException e) { toast("无法保留目录权限，请重新选择"); return; }
+        selecting = true; render();
+        io.execute(() -> {
+            try {
+                String name = new SafResourceStore(getContentResolver(), tree).root().name;
+                handler.post(() -> {
+                    if (isDestroyed()) return;
+                    selecting = false;
+                    List<SharedFolder> folders = new ArrayList<>(config.folders);
+                    folders.add(SharedFolder.create(this, tree, name, folders));
+                    ShareConfig form = formConfig();
+                    config = new ShareConfig(folders, form.username, form.password, form.port);
+                    config.save(this); ServerState.error = ""; renderFolders(); render();
+                });
+            } catch (Exception e) {
+                handler.post(() -> {
+                    if (isDestroyed()) return;
+                    selecting = false; ServerState.error = "无法读取此目录，请重新选择"; render();
+                });
+            }
+        });
+    }
+    private void removeFolder(SharedFolder folder) {
+        if (ServerState.running || ServerState.starting || selecting) return;
+        ShareConfig form = formConfig();
+        List<SharedFolder> folders = new ArrayList<>(config.folders); folders.remove(folder);
+        config = new ShareConfig(folders, form.username, form.password, form.port); config.save(this);
+        try { getContentResolver().releasePersistableUriPermission(folder.tree, Intent.FLAG_GRANT_READ_URI_PERMISSION); }
+        catch (SecurityException ignored) {}
+        renderFolders();
+    }
+    private ShareConfig formConfig() {
+        int value;
+        try { value = Integer.parseInt(port.getText().toString()); } catch (NumberFormatException e) { value = 0; }
+        return new ShareConfig(config.folders, username.getText().toString(), password.getText().toString(), value);
+    }
+    private void beginShare() {
+        config = formConfig();
+        String validation = config.validationError();
+        if (validation != null) { ServerState.error = validation; render(); return; }
+        config.save(this);
+        ServerState.error = ""; pendingStart = true; render();
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, NOTIFICATIONS);
+        } else startSharingService();
+    }
+    @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(request, permissions, results);
+        if (request == NOTIFICATIONS) {
+            if (results.length == 0 || results[0] != PackageManager.PERMISSION_GRANTED) toast(getString(R.string.notification_help));
+            startSharingService();
+        }
+    }
+    private void startSharingService() {
+        try {
+            startForegroundService(new Intent(this, WebDavService.class).setAction(WebDavService.ACTION_START));
+            handler.postDelayed(this::render, 100);
+        } catch (RuntimeException e) {
+            pendingStart = false; ServerState.error = "系统暂时不允许后台共享，请保持应用打开后重试"; render();
+        }
+    }
+    private void render() {
+        boolean active = ServerState.running || ServerState.starting;
+        if (active || !ServerState.error.isEmpty()) pendingStart = false;
+        ServerState.Snapshot snapshot = ServerState.snapshot();
+        if (sharingVisible != active) {
+            sharingVisible = active;
+            showSharingPassword = false;
+            updateAccount();
+            scroll.post(() -> scroll.scrollTo(0, 0));
+        }
+        setupPage.setVisibility(active ? View.GONE : View.VISIBLE);
+        sharingPage.setVisibility(active ? View.VISIBLE : View.GONE);
+        state.setText(selecting ? "●  正在检查目录" : ServerState.starting ? "●  正在启动共享"
+                : ServerState.running ? (snapshot.connected > 0 ? "●  已连接 · " + snapshot.connected + " 台设备"
+                : "●  共享中 · 等待连接") : "●  尚未共享");
+        state.setTextColor(ServerState.running ? Ui.GREEN : Ui.INK);
+        error.setText(ServerState.error); error.setVisibility(ServerState.error.isEmpty() ? View.GONE : View.VISIBLE);
+        select.setEnabled(!active && !pendingStart && !selecting);
+        toggle.setEnabled(!selecting && !pendingStart);
+        toggle.setText(ServerState.starting ? "取消启动" : pendingStart ? "正在启动"
+                : active ? getString(R.string.stop_share) : getString(R.string.start_share));
+        username.setEnabled(!active && !pendingStart); password.setEnabled(!active && !pendingStart); port.setEnabled(!active && !pendingStart);
+        if (active) {
+            updateAccount(); updateAddresses();
+            WebDavServer server = ServerState.server;
+            statistics.update(snapshot.sent, snapshot.received);
+            statistics.counts(server == null ? 0 : server.requestCount(), snapshot.active, config.folders.size());
+            renderDevices(snapshot);
+        }
+    }
+    private void renderDevices(ServerState.Snapshot snapshot) {
+        List<ServerState.Device> ordered = new ArrayList<>(snapshot.devices);
+        ordered.sort((a, b) -> a.ip.compareTo(b.ip));
+        StringBuilder signature = new StringBuilder();
+        for (ServerState.Device device : ordered) {
+            if (device.connected(snapshot.now) || device.disabled)
+                signature.append(device.ip).append(':').append(device.disabled).append(':').append(device.agents.size()).append(';');
+        }
+        connectedTitle.setText("已连接设备（" + snapshot.connected + "）");
+        String value = signature.toString();
+        if (deviceRows.equals(value) && devices.getChildCount() > 0) return;
+        deviceRows = value; devices.removeAllViews(); disabledDevices.removeAllViews();
+        for (ServerState.Device device : ordered) {
+            if (!device.connected(snapshot.now) && !device.disabled) continue;
+            Ui.DeviceCard row = ui.new DeviceCard(device.ip, device.disabled, device.agents.size());
+            row.setOnClickListener(v -> startActivity(new Intent(this, DeviceActivity.class).putExtra(DeviceActivity.EXTRA_IP, device.ip)));
+            (device.disabled ? disabledDevices : devices).addView(row);
+        }
+        if (devices.getChildCount() == 0) devices.addView(ui.text("暂无已连接设备", 14, Ui.MUTED));
+        disabledTitle.setVisibility(disabledDevices.getChildCount() == 0 ? View.GONE : View.VISIBLE);
+        disabledDevices.setVisibility(disabledDevices.getChildCount() == 0 ? View.GONE : View.VISIBLE);
+    }
+    private void updateAccount() {
+        Ui.updateText(accountName, config.username);
+        Ui.updateText(accountPassword, showSharingPassword ? config.password : "••••••••");
+        revealPassword.setImageResource(showSharingPassword ? R.drawable.ic_eye_off : R.drawable.ic_eye);
+        revealPassword.setContentDescription(showSharingPassword ? "隐藏密码" : "显示密码");
+    }
+    private void updateAddresses() {
+        List<NetworkAddresses.Address> list = NetworkAddresses.local();
+        StringBuilder signature = new StringBuilder(Integer.toString(config.port));
+        for (NetworkAddresses.Address address : list) signature.append('|').append(address.ip).append('/').append(address.network);
+        if (networkRows.equals(signature.toString())) return;
+        networkRows = signature.toString(); addressList.removeAllViews();
+        if (list.isEmpty()) {
+            ui.valueRow(addressList, "地址", "暂无地址", R.id.addresses);
+            ui.valueRow(addressList, "网卡", "—", R.id.network_name);
+        } else for (int i = 0; i < list.size(); i++) {
+            NetworkAddresses.Address address = list.get(i);
+            ui.valueRow(addressList, i == 0 ? "地址" : "地址 " + (i + 1), address.url(config.port),
+                    i == 0 ? R.id.addresses : View.generateViewId()).setTextColor(Ui.BLUE);
+            ui.valueRow(addressList, i == 0 ? "网卡" : "网卡 " + (i + 1), address.network,
+                    i == 0 ? R.id.network_name : View.generateViewId());
+        }
+    }
+    private interface AddressAction { void selected(String address); }
+    private void chooseAddress(AddressAction action) {
+        List<NetworkAddresses.Address> list = NetworkAddresses.local();
+        if (list.isEmpty()) { toast("请先开启热点或连接 Wi-Fi"); return; }
+        if (list.size() == 1) { action.selected(list.get(0).url(config.port)); return; }
+        String[] labels = new String[list.size()];
+        for (int i = 0; i < labels.length; i++) labels[i] = list.get(i).url(config.port) + " · " + list.get(i).network;
+        new AlertDialog.Builder(this).setTitle("选择客户端可访问的地址")
+                .setItems(labels, (dialog, index) -> action.selected(list.get(index).url(config.port))).show();
+    }
+    private void showQr() {
+        chooseAddress(endpoint -> {
+            LinearLayout content = ui.column();
+            content.setPadding(ui.dp(16), ui.dp(8), ui.dp(16), ui.dp(8));
+            ImageView image = new ImageView(this); image.setId(R.id.qr_image);
+            image.setContentDescription("包含 WebDAV 地址与账号密码的连接二维码");
+            image.setAdjustViewBounds(true);
+            String payload = ConnectionQr.payload(endpoint, config.username, config.password);
+            try { image.setImageBitmap(ConnectionQr.bitmap(payload, 768)); }
+            catch (com.google.zxing.WriterException e) { toast("二维码生成失败，请复制连接配置"); return; }
+            content.addView(image, new LinearLayout.LayoutParams(-1, ui.dp(240)));
+            TextView connectionInfo = ui.text(payload, 14, Ui.INK); connectionInfo.setId(R.id.qr_payload);
+            connectionInfo.setTextIsSelectable(true); content.addView(connectionInfo);
+            ScrollView qrScroll = new ScrollView(this); qrScroll.addView(content);
+            new AlertDialog.Builder(this).setTitle("连接二维码").setView(qrScroll).setPositiveButton("关闭", null).show();
+        });
+    }
+    private void openSettings(Intent preferred, Intent fallback) {
+        try { startActivity(preferred); }
+        catch (RuntimeException e) {
+            try { startActivity(fallback); } catch (RuntimeException ignored) { toast("请手动打开手机系统设置"); }
+        }
+    }
+    private void copy(String label, String content) {
+        getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText(label, content)); toast("已复制");
+    }
+    private void toast(String message) { Toast.makeText(this, message, Toast.LENGTH_SHORT).show(); }
+    @Override protected void onResume() { super.onResume(); handler.post(tick); }
+    @Override protected void onPause() {
+        handler.removeCallbacks(tick);
+        if (!ServerState.running && !ServerState.starting) { config = formConfig(); config.save(this); }
+        super.onPause();
+    }
+    @Override protected void onDestroy() {
+        handler.removeCallbacksAndMessages(null); io.shutdownNow(); super.onDestroy();
+    }
+}

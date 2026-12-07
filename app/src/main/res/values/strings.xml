@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">口袋 WebDAV</string>
+    <string name="notification_channel">文件共享服务</string>
+    <string name="notification_title">手机目录正在共享</string>
+    <string name="notification_starting">正在准备共享目录…</string>
+    <string name="stop_share">关闭共享</string>
+    <string name="start_share">开始共享</string>
+    <string name="select_folder">添加共享目录</string>
+    <string name="copy_address">复制地址</string>
+    <string name="copy_configuration">复制配置</string>
+    <string name="hotspot_settings">热点设置</string>
+    <string name="refresh_addresses">刷新地址</string>
+    <string name="battery_settings">后台设置</string>
+    <string name="empty_folder">尚未选择文件夹</string>
+    <string name="notification_help">允许通知后，可随时在通知栏停止共享。</string>
+    <string name="device_information">IP 地址：%1$s\n客户端：%2$s\n已认证请求：%3$d\n活跃请求：%4$d\n最近访问：%5$s</string>
+</resources>

@@ -1,0 +1,30 @@
+# Gradle and Android build output
+.gradle/
+.kotlin/
+**/build/
+/releases/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+
+# Local SDK configuration and signing credentials
+local.properties
+keystore.properties
+*.jks
+*.keystore
+
+# IDE and operating system files
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+.screenshots/
+
+# Temporary scripts, caches and logs
+__pycache__/
+*.py[cod]
+*.tmp
+*.log

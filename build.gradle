@@ -1,0 +1,8 @@
+plugins {
+    id 'com.android.application' version '8.13.2' apply false
+}
+
+allprojects {
+    // Keep compiler output and test intermediates outside the source workspace.
+    layout.buildDirectory = file("${System.getProperty('java.io.tmpdir')}/mobile-webdav-build/${rootDir.absolutePath.hashCode()}/${project.name}")
+}

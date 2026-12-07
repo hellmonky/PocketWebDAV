@@ -1,0 +1,62 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'dev.mobilewebdav'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'dev.mobilewebdav'
+        minSdk 26
+        targetSdk 36
+        versionCode 5
+        versionName '1.4.0'
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+    lint {
+        abortOnError true
+        checkReleaseBuilds true
+        // Versions are deliberately pinned; upgrade notices are not correctness checks.
+        disable 'AndroidGradlePluginVersion', 'NewerVersionAvailable'
+    }
+    testOptions {
+        unitTests.includeAndroidResources = true
+        unitTests.all {
+            def testHome = new File(System.getProperty('java.io.tmpdir'), 'mobile-webdav-test-home')
+            doFirst { testHome.mkdirs() }
+            systemProperty 'user.home', testHome.absolutePath
+            systemProperty 'robolectric.dependency.repo.url', 'https://maven.aliyun.com/repository/public'
+            testLogging {
+                events 'passed', 'skipped', 'failed'
+            }
+        }
+    }
+}
+dependencies {
+    implementation project(':core')
+    implementation 'com.google.zxing:core:3.5.3'
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.16.1'
+}
+
+tasks.register('deliverDebug', Copy) {
+    dependsOn 'assembleDebug', 'lintDebug', 'testDebugUnitTest', ':core:test'
+    from(layout.buildDirectory.file('outputs/apk/debug/app-debug.apk'))
+    into(rootProject.file('releases'))
+    rename 'app-debug.apk', "pocket-webdav-${android.defaultConfig.versionName}-debug.apk"
+    doLast {
+        def apk = rootProject.file("releases/pocket-webdav-${android.defaultConfig.versionName}-debug.apk")
+        def digest = java.security.MessageDigest.getInstance('SHA-256').digest(apk.bytes)
+        rootProject.file('releases/SHA256SUMS').text = digest.encodeHex().toString() + '  ' + apk.name + '\n'
+    }
+}
