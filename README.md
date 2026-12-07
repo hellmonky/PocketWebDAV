@@ -138,12 +138,12 @@ README.md    使用说明、能力边界与设计框架
 ./gradlew :app:deliverDebug
 ```
 
-命令构建应用并在 `releases/` 生成 `pocket-webdav-1.4.0-debug.apk` 与 `SHA256SUMS`。构建中间产物与缓存保存在系统临时目录。调试包采用调试签名，可直接安装。
+命令构建应用并在 `releases/` 生成 `pocket-webdav-1.0.0-debug.apk` 与 `SHA256SUMS`。构建中间产物与缓存保存在系统临时目录。调试包采用调试签名，可直接安装。
 
 通过 USB 安装到已开启 USB 调试的手机：
 
 ```sh
-adb install -r releases/pocket-webdav-1.4.0-debug.apk
+adb install -r releases/pocket-webdav-1.0.0-debug.apk
 ```
 
 ### Release 构建
@@ -156,9 +156,9 @@ adb install -r releases/pocket-webdav-1.4.0-debug.apk
 
 | 文件 | 架构 |
 | --- | --- |
-| `pocket-webdav-1.4.0-arm64-v8a.apk` | 64 位 ARM |
-| `pocket-webdav-1.4.0-armeabi-v7a.apk` | 32 位 ARM |
-| `pocket-webdav-1.4.0-universal.apk` | 通用包（全部 ABI） |
+| `pocket-webdav-1.0.0-arm64-v8a.apk` | 64 位 ARM |
+| `pocket-webdav-1.0.0-armeabi-v7a.apk` | 32 位 ARM |
+| `pocket-webdav-1.0.0-universal.apk` | 通用包（全部 ABI） |
 | `SHA256SUMS` | 全部 APK 的 SHA-256 校验和 |
 
 当前应用没有 `.so` 原生库，因此各 ABI APK 的内容实际相同；引入 native 依赖后，ABI 拆分会自动裁剪各 APK 的原生库。普通手机优先安装 `universal`，也可按 CPU 架构选择对应包。
@@ -181,8 +181,8 @@ keyPassword=你的密码
 推送 `v*` 标签会触发 `.github/workflows/release.yml`：
 
 ```sh
-git tag v1.4.0
-git push origin v1.4.0
+git tag v1.0.0
+git push origin v1.0.0
 ```
 
 工作流构建 ARMv7、ARM64 和 universal 三个 APK、校验 `SHA256SUMS`、上传构建产物，并创建或更新对应的 GitHub Release。也可以在 Actions 页面手动运行 `Release APKs`，填写发布标签；标签留空时只生成构建产物，不创建 Release。
