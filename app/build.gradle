@@ -42,14 +42,6 @@ android {
             }
         }
     }
-    splits {
-        abi {
-            enable true
-            reset()
-            include 'armeabi-v7a', 'arm64-v8a'
-            universalApk true
-        }
-    }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
@@ -99,10 +91,8 @@ dependencies {
 
 tasks.register('deliverDebug', Copy) {
     dependsOn 'assembleDebug', 'lintDebug', 'testDebugUnitTest', ':core:test'
-    from(layout.buildDirectory.dir('outputs/apk/debug')) {
-        include 'app-universal-debug.apk'
-        rename 'app-universal-debug.apk', "pocket-webdav-${versionName}-debug.apk"
-    }
+    from(layout.buildDirectory.file('outputs/apk/debug/app-debug.apk'))
+    rename 'app-debug.apk', "pocket-webdav-${versionName}-debug.apk"
     into(rootProject.file('releases'))
     doLast {
         def apk = rootProject.file("releases/pocket-webdav-${versionName}-debug.apk")
@@ -116,20 +106,12 @@ tasks.register('deliverDebug', Copy) {
 
 tasks.register('deliverRelease') {
     group = 'build'
-    description = 'Builds signed per-ABI and universal release APKs into releases/.'
+    description = 'Builds a signed universal release APK into releases/.'
     dependsOn 'assembleRelease', 'lintRelease', ':core:test'
     doLast {
-        def outputDir = layout.buildDirectory.dir('outputs/apk/release').get().asFile
-        def byAbi = [:]
-        outputDir.listFiles()?.each { apk ->
-            def matcher = apk.name =~ /app-(.+)-release\.apk/
-            if (apk.isFile() && matcher.matches()) byAbi[matcher[0][1]] = apk
-        }
-        def expected = ['armeabi-v7a', 'arm64-v8a', 'universal']
-        def missing = expected.findAll { !byAbi.containsKey(it) }
-        if (!missing.isEmpty()) {
-            throw new GradleException("Missing release APKs for ${missing}; found ${byAbi.keySet().sort()}. " +
-                    'Check the ABI splits configuration.')
+        def source = layout.buildDirectory.file('outputs/apk/release/app-release.apk').get().asFile
+        if (!source.isFile()) {
+            throw new GradleException("Release APK was not produced: ${source}")
         }
         def releases = rootProject.file('releases')
         releases.mkdirs()
@@ -137,16 +119,12 @@ tasks.register('deliverRelease') {
             include "pocket-webdav-${versionName}-*.apk"
             include 'SHA256SUMS'
         }.each { it.delete() }
-        def checksums = []
-        expected.each { abi ->
-            def name = "pocket-webdav-${versionName}-${abi}.apk"
-            def target = new File(releases, name)
-            java.nio.file.Files.copy(byAbi[abi].toPath(), target.toPath(),
-                    java.nio.file.StandardCopyOption.REPLACE_EXISTING)
-            def digest = java.security.MessageDigest.getInstance('SHA-256').digest(target.bytes)
-            checksums.add(digest.encodeHex().toString() + '  ' + name)
-        }
-        new File(releases, 'SHA256SUMS').text = checksums.join('\n') + '\n'
-        logger.lifecycle("Release APKs written to ${releases}")
+        def name = "pocket-webdav-${versionName}-universal.apk"
+        def target = new File(releases, name)
+        java.nio.file.Files.copy(source.toPath(), target.toPath(),
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        def digest = java.security.MessageDigest.getInstance('SHA-256').digest(target.bytes)
+        new File(releases, 'SHA256SUMS').text = digest.encodeHex().toString() + '  ' + name + '\n'
+        logger.lifecycle("Release APK written to ${target}")
     }
 }

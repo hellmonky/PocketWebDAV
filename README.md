@@ -154,14 +154,12 @@ adb install -r releases/pocket-webdav-1.0.0-debug.apk
 
 `deliverRelease` 会先运行协议测试和 Lint，再构建并签名 release 变体，在 `releases/` 生成：
 
-| 文件 | 架构 |
+| 文件 | 说明 |
 | --- | --- |
-| `pocket-webdav-1.0.0-arm64-v8a.apk` | 64 位 ARM |
-| `pocket-webdav-1.0.0-armeabi-v7a.apk` | 32 位 ARM |
-| `pocket-webdav-1.0.0-universal.apk` | 通用包（全部 ABI） |
-| `SHA256SUMS` | 全部 APK 的 SHA-256 校验和 |
+| `pocket-webdav-1.0.0-universal.apk` | 通用包 |
+| `SHA256SUMS` | APK 的 SHA-256 校验和 |
 
-当前应用没有 `.so` 原生库，因此各 ABI APK 的内容实际相同；引入 native 依赖后，ABI 拆分会自动裁剪各 APK 的原生库。普通手机优先安装 `universal`，也可按 CPU 架构选择对应包。
+Release 只生成一个 universal APK，不按 ABI 拆分；所有支持的设备使用同一个安装包。
 
 ### 签名配置
 
@@ -185,7 +183,7 @@ git tag v1.0.0
 git push origin v1.0.0
 ```
 
-工作流构建 ARMv7、ARM64 和 universal 三个 APK、校验 `SHA256SUMS`、上传构建产物，并创建或更新对应的 GitHub Release。也可以在 Actions 页面手动运行 `Release APKs`，填写发布标签；标签留空时只生成构建产物，不创建 Release。
+工作流构建单个 universal APK、校验 `SHA256SUMS`、上传构建产物，并创建或更新对应的 GitHub Release。也可以在 Actions 页面手动运行 `Release APKs`，填写发布标签；标签留空时只生成构建产物，不创建 Release。
 
 正式发布前，在仓库 Secrets 中添加以下四项即可使用自有 release keystore：
 
