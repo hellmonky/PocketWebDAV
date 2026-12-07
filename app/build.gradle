@@ -2,15 +2,53 @@ plugins {
     id 'com.android.application'
 }
 
+def keystoreProperties = new Properties()
+def keystorePropertiesFile = rootProject.file('keystore.properties')
+if (keystorePropertiesFile.exists()) {
+    keystorePropertiesFile.withInputStream { keystoreProperties.load(it) }
+}
+
+def releaseStoreFile = keystoreProperties.getProperty('storeFile') ?: System.getenv('ANDROID_KEYSTORE_FILE')
+def releaseStorePassword = keystoreProperties.getProperty('storePassword') ?: System.getenv('ANDROID_KEYSTORE_PASSWORD')
+def releaseKeyAlias = keystoreProperties.getProperty('keyAlias') ?: System.getenv('ANDROID_KEY_ALIAS')
+def releaseKeyPassword = keystoreProperties.getProperty('keyPassword') ?: System.getenv('ANDROID_KEY_PASSWORD')
+def releaseSigningValues = [releaseStoreFile, releaseStorePassword, releaseKeyAlias, releaseKeyPassword]
+def configuredSigningValues = releaseSigningValues.count { it != null && !it.toString().isEmpty() }
+if (configuredSigningValues > 0 && configuredSigningValues < releaseSigningValues.size()) {
+    throw new GradleException('Release signing is partially configured. Set storeFile, storePassword, ' +
+            'keyAlias and keyPassword in keystore.properties, or set all ANDROID_KEYSTORE_FILE, ' +
+            'ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD environment variables.')
+}
+def hasReleaseSigning = configuredSigningValues == releaseSigningValues.size()
+
 android {
     namespace 'dev.mobilewebdav'
     compileSdk 36
+    buildToolsVersion '36.0.0'
     defaultConfig {
         applicationId 'dev.mobilewebdav'
         minSdk 26
         targetSdk 36
         versionCode 5
         versionName '1.4.0'
+    }
+    signingConfigs {
+        if (hasReleaseSigning) {
+            release {
+                storeFile rootProject.file(releaseStoreFile)
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
+        }
+    }
+    splits {
+        abi {
+            enable true
+            reset()
+            include 'armeabi-v7a', 'arm64-v8a'
+            universalApk true
+        }
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -21,6 +59,15 @@ android {
             minifyEnabled true
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (hasReleaseSigning) {
+                signingConfig signingConfigs.release
+            } else {
+                // A debug-signed release is installable for previews, but it is not
+                // suitable for long-lived distribution because its key changes.
+                logger.warn('Release signing is not configured; using the debug keystore. ' +
+                        'Add keystore.properties or Android signing secrets for production releases.')
+                signingConfig signingConfigs.debug
+            }
         }
     }
     lint {
@@ -42,6 +89,7 @@ android {
         }
     }
 }
+def versionName = android.defaultConfig.versionName
 dependencies {
     implementation project(':core')
     implementation 'com.google.zxing:core:3.5.3'
@@ -51,12 +99,54 @@ dependencies {
 
 tasks.register('deliverDebug', Copy) {
     dependsOn 'assembleDebug', 'lintDebug', 'testDebugUnitTest', ':core:test'
-    from(layout.buildDirectory.file('outputs/apk/debug/app-debug.apk'))
+    from(layout.buildDirectory.dir('outputs/apk/debug')) {
+        include 'app-universal-debug.apk'
+        rename 'app-universal-debug.apk', "pocket-webdav-${versionName}-debug.apk"
+    }
     into(rootProject.file('releases'))
-    rename 'app-debug.apk', "pocket-webdav-${android.defaultConfig.versionName}-debug.apk"
     doLast {
-        def apk = rootProject.file("releases/pocket-webdav-${android.defaultConfig.versionName}-debug.apk")
+        def apk = rootProject.file("releases/pocket-webdav-${versionName}-debug.apk")
+        if (!apk.exists()) {
+            throw new GradleException("Debug APK was not produced: ${apk}")
+        }
         def digest = java.security.MessageDigest.getInstance('SHA-256').digest(apk.bytes)
         rootProject.file('releases/SHA256SUMS').text = digest.encodeHex().toString() + '  ' + apk.name + '\n'
+    }
+}
+
+tasks.register('deliverRelease') {
+    group = 'build'
+    description = 'Builds signed per-ABI and universal release APKs into releases/.'
+    dependsOn 'assembleRelease', 'lintRelease', ':core:test'
+    doLast {
+        def outputDir = layout.buildDirectory.dir('outputs/apk/release').get().asFile
+        def byAbi = [:]
+        outputDir.listFiles()?.each { apk ->
+            def matcher = apk.name =~ /app-(.+)-release\.apk/
+            if (apk.isFile() && matcher.matches()) byAbi[matcher[0][1]] = apk
+        }
+        def expected = ['armeabi-v7a', 'arm64-v8a', 'universal']
+        def missing = expected.findAll { !byAbi.containsKey(it) }
+        if (!missing.isEmpty()) {
+            throw new GradleException("Missing release APKs for ${missing}; found ${byAbi.keySet().sort()}. " +
+                    'Check the ABI splits configuration.')
+        }
+        def releases = rootProject.file('releases')
+        releases.mkdirs()
+        fileTree(releases) {
+            include "pocket-webdav-${versionName}-*.apk"
+            include 'SHA256SUMS'
+        }.each { it.delete() }
+        def checksums = []
+        expected.each { abi ->
+            def name = "pocket-webdav-${versionName}-${abi}.apk"
+            def target = new File(releases, name)
+            java.nio.file.Files.copy(byAbi[abi].toPath(), target.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            def digest = java.security.MessageDigest.getInstance('SHA-256').digest(target.bytes)
+            checksums.add(digest.encodeHex().toString() + '  ' + name)
+        }
+        new File(releases, 'SHA256SUMS').text = checksums.join('\n') + '\n'
+        logger.lifecycle("Release APKs written to ${releases}")
     }
 }

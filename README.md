@@ -125,6 +125,7 @@ URL 按组件解码后逐级查询授权目录内的实际子节点，不把客�
 ## 项目结构与构建
 
 ```text
+.github/     GitHub Actions Release 工作流
 app/         Android 界面、多目录配置、二维码、目录适配与前台服务
 core/        HTTP / WebDAV / Range、虚拟目录挂载与传输控制
 gradle/      Gradle Wrapper
@@ -137,7 +138,7 @@ README.md    使用说明、能力边界与设计框架
 ./gradlew :app:deliverDebug
 ```
 
-命令构建应用并在 `releases/` 生成 `pocket-webdav-1.4.0-debug.apk` 与 `SHA256SUMS`。构建中间产物与缓存保存在系统临时目录。安装包采用调试签名，可直接安装；正式发行应使用自有签名。
+命令构建应用并在 `releases/` 生成 `pocket-webdav-1.4.0-debug.apk` 与 `SHA256SUMS`。构建中间产物与缓存保存在系统临时目录。调试包采用调试签名，可直接安装。
 
 通过 USB 安装到已开启 USB 调试的手机：
 
@@ -145,7 +146,70 @@ README.md    使用说明、能力边界与设计框架
 adb install -r releases/pocket-webdav-1.4.0-debug.apk
 ```
 
-仓库保留源码、构建配置与 README。APK、构建缓存、IDE 设置、本地 SDK 路径和签名文件由 `.gitignore` 排除；Gradle Wrapper JAR 必须保留。
+### Release 构建
+
+```sh
+./gradlew :app:deliverRelease
+```
+
+`deliverRelease` 会先运行协议测试和 Lint，再构建并签名 release 变体，在 `releases/` 生成：
+
+| 文件 | 架构 |
+| --- | --- |
+| `pocket-webdav-1.4.0-arm64-v8a.apk` | 64 位 ARM |
+| `pocket-webdav-1.4.0-armeabi-v7a.apk` | 32 位 ARM |
+| `pocket-webdav-1.4.0-universal.apk` | 通用包（全部 ABI） |
+| `SHA256SUMS` | 全部 APK 的 SHA-256 校验和 |
+
+当前应用没有 `.so` 原生库，因此各 ABI APK 的内容实际相同；引入 native 依赖后，ABI 拆分会自动裁剪各 APK 的原生库。普通手机优先安装 `universal`，也可按 CPU 架构选择对应包。
+
+### 签名配置
+
+Release 构建优先读取仓库根目录下不提交的 `keystore.properties`：
+
+```properties
+storeFile=release.keystore
+storePassword=你的密码
+keyAlias=pocket-webdav
+keyPassword=你的密码
+```
+
+也可以使用 `ANDROID_KEYSTORE_FILE`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD` 环境变量。缺少完整配置时构建会回退到 debug 签名并打印警告；debug 签名可以安装测试，但不同环境生成的调试密钥可能不同，不适合长期覆盖升级。
+
+### GitHub Actions 自动发布
+
+推送 `v*` 标签会触发 `.github/workflows/release.yml`：
+
+```sh
+git tag v1.4.0
+git push origin v1.4.0
+```
+
+工作流构建 ARMv7、ARM64 和 universal 三个 APK、校验 `SHA256SUMS`、上传构建产物，并创建或更新对应的 GitHub Release。也可以在 Actions 页面手动运行 `Release APKs`，填写发布标签；标签留空时只生成构建产物，不创建 Release。
+
+正式发布前，在仓库 Secrets 中添加以下四项即可使用自有 release keystore：
+
+| Secret | 内容 |
+| --- | --- |
+| `ANDROID_KEYSTORE_BASE64` | `base64` 编码的 keystore 文件 |
+| `ANDROID_KEYSTORE_PASSWORD` | keystore 密码 |
+| `ANDROID_KEY_ALIAS` | key alias |
+| `ANDROID_KEY_PASSWORD` | key 密码 |
+
+示例（在本地生成并上传，keystore 不要提交）：
+
+```sh
+keytool -genkeypair -v -keystore release.keystore -alias pocket-webdav \
+  -keyalg RSA -keysize 4096 -validity 10000
+base64 < release.keystore | tr -d '\n' | gh secret set ANDROID_KEYSTORE_BASE64
+gh secret set ANDROID_KEYSTORE_PASSWORD
+gh secret set ANDROID_KEY_ALIAS
+gh secret set ANDROID_KEY_PASSWORD
+```
+
+未配置 Secrets 时，工作流仍会使用 debug 签名发布，Release 说明中会标记该构建不适合正式分发。
+
+仓库保留源码、构建配置与 README。APK、构建缓存、IDE 设置、本地 SDK 路径、keystore 和 `keystore.properties` 由 `.gitignore` 排除；Gradle Wrapper JAR 必须保留。
 
 ## 连接排查
 
