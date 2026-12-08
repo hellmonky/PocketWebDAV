@@ -26,6 +26,7 @@ import android.widget.ImageView;
 import android.widget.ImageButton;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 import dev.mobilewebdav.core.WebDavServer;
@@ -50,6 +51,7 @@ public final class MainActivity extends Activity {
     private ImageButton revealPassword;
     private boolean showSharingPassword;
     private boolean selecting, sharingVisible, pendingStart;
+    private String pendingWriteId;
     private String deviceRows = "";
     private String networkRows = "";
     private final Runnable tick = new Runnable() {
@@ -59,6 +61,7 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
         config = ShareConfig.load(this);
+        if (saved != null) pendingWriteId = saved.getString("pendingWriteId");
         ServerState.restoreAccess(this);
         ui = new Ui(this);
         buildUi();
@@ -151,6 +154,15 @@ public final class MainActivity extends Activity {
             ui.heading(entry, folder.mountName, remove);
             TextView path = ui.text(folder.displayPath, 14, Ui.INK);
             path.setTextIsSelectable(true); entry.addView(path);
+            Switch permission = new Switch(this);
+            permission.setId(R.id.folder_writable);
+            permission.setTag(folder.id);
+            permission.setText(folder.writable ? "允许写入 · 读写" : "允许写入 · 只读");
+            permission.setTextColor(Ui.INK); permission.setTextSize(14);
+            permission.setMinimumHeight(ui.dp(48));
+            permission.setChecked(folder.writable);
+            permission.setOnCheckedChangeListener((button, enabled) -> changePermission(folder, enabled));
+            entry.addView(permission);
             folderList.addView(entry);
         }
     }
@@ -199,24 +211,61 @@ public final class MainActivity extends Activity {
         logs.setOnClickListener(v -> startActivity(new Intent(this, LogsActivity.class))); sharingPage.addView(logs);
     }
     private void pickFolder() {
+        pickFolder(null);
+    }
+    private void pickFolder(SharedFolder writeFolder) {
         if (ServerState.running || ServerState.starting || selecting) return;
         config = formConfig(); config.save(this);
+        pendingWriteId = writeFolder == null ? null : writeFolder.id;
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                        | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
                         | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
-        if (!config.folders.isEmpty()) intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI,
+        if (writeFolder != null) intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, writeFolder.tree);
+        else if (!config.folders.isEmpty()) intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI,
                 config.folders.get(config.folders.size() - 1).tree);
         try { startActivityForResult(intent, PICK_TREE); }
-        catch (RuntimeException e) { toast("系统文件选择器不可用，请检查手机的文件管理应用"); }
+        catch (RuntimeException e) { pendingWriteId = null; toast("系统文件选择器不可用，请检查手机的文件管理应用"); }
+    }
+    private void changePermission(SharedFolder folder, boolean writable) {
+        if (ServerState.running || ServerState.starting || pendingStart || selecting) { renderFolders(); return; }
+        if (writable && !SafResourceStore.hasWritePermission(getContentResolver(), folder.tree)) {
+            renderFolders();
+            toast("请重新选择此目录，授权读写权限");
+            pickFolder(folder);
+            return;
+        }
+        savePermission(folder.id, writable);
+    }
+    private void savePermission(String id, boolean writable) {
+        ShareConfig form = formConfig();
+        List<SharedFolder> folders = new ArrayList<>();
+        for (SharedFolder folder : config.folders)
+            folders.add(folder.id.equals(id) ? folder.withWritable(writable) : folder);
+        config = new ShareConfig(folders, form.username, form.password, form.port);
+        config.save(this); ServerState.error = ""; renderFolders(); render();
     }
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (request != PICK_TREE || result != RESULT_OK || data == null || data.getData() == null) return;
+        if (request != PICK_TREE) return;
+        String writeId = pendingWriteId; pendingWriteId = null;
+        if (result != RESULT_OK || data == null || data.getData() == null) { renderFolders(); return; }
+        if (ServerState.running || ServerState.starting || pendingStart || selecting) return;
         Uri tree = data.getData();
-        for (SharedFolder folder : config.folders) if (folder.tree.equals(tree)) { toast("此目录已添加"); return; }
+        if (writeId != null) {
+            SharedFolder selected = null;
+            for (SharedFolder folder : config.folders) if (folder.id.equals(writeId)) selected = folder;
+            if (selected == null || !selected.tree.equals(tree)) { toast("请选择原共享目录"); return; }
+        } else for (SharedFolder folder : config.folders)
+            if (folder.tree.equals(tree)) { toast("此目录已添加"); return; }
         try {
             if ((data.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION) == 0) throw new SecurityException("No read grant");
-            getContentResolver().takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            int grants = (data.getFlags() & Intent.FLAG_GRANT_WRITE_URI_PERMISSION) != 0
+                    ? Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    : Intent.FLAG_GRANT_READ_URI_PERMISSION;
+            getContentResolver().takePersistableUriPermission(tree, grants);
+            if (writeId != null && !SafResourceStore.hasWritePermission(getContentResolver(), tree))
+                throw new SecurityException("No write grant");
         } catch (SecurityException e) { toast("无法保留目录权限，请重新选择"); return; }
         selecting = true; render();
         io.execute(() -> {
@@ -225,6 +274,7 @@ public final class MainActivity extends Activity {
                 handler.post(() -> {
                     if (isDestroyed()) return;
                     selecting = false;
+                    if (writeId != null) { savePermission(writeId, true); return; }
                     List<SharedFolder> folders = new ArrayList<>(config.folders);
                     folders.add(SharedFolder.create(this, tree, name, folders));
                     ShareConfig form = formConfig();
@@ -244,7 +294,10 @@ public final class MainActivity extends Activity {
         ShareConfig form = formConfig();
         List<SharedFolder> folders = new ArrayList<>(config.folders); folders.remove(folder);
         config = new ShareConfig(folders, form.username, form.password, form.port); config.save(this);
-        try { getContentResolver().releasePersistableUriPermission(folder.tree, Intent.FLAG_GRANT_READ_URI_PERMISSION); }
+        try { getContentResolver().releasePersistableUriPermission(folder.tree,
+                SafResourceStore.hasWritePermission(getContentResolver(), folder.tree)
+                        ? Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                        : Intent.FLAG_GRANT_READ_URI_PERMISSION); }
         catch (SecurityException ignored) {}
         renderFolders();
     }
@@ -296,6 +349,7 @@ public final class MainActivity extends Activity {
         state.setTextColor(ServerState.running ? Ui.GREEN : Ui.INK);
         error.setText(ServerState.error); error.setVisibility(ServerState.error.isEmpty() ? View.GONE : View.VISIBLE);
         select.setEnabled(!active && !pendingStart && !selecting);
+        setFolderControlsEnabled(folderList, !active && !pendingStart && !selecting);
         toggle.setEnabled(!selecting && !pendingStart);
         toggle.setText(ServerState.starting ? "取消启动" : pendingStart ? "正在启动"
                 : active ? getString(R.string.stop_share) : getString(R.string.start_share));
@@ -306,6 +360,13 @@ public final class MainActivity extends Activity {
             statistics.update(snapshot.sent, snapshot.received);
             statistics.counts(server == null ? 0 : server.requestCount(), snapshot.active, config.folders.size());
             renderDevices(snapshot);
+        }
+    }
+    private void setFolderControlsEnabled(android.view.ViewGroup group, boolean enabled) {
+        for (int i = 0; i < group.getChildCount(); i++) {
+            View child = group.getChildAt(i);
+            if (child instanceof Switch || child instanceof ImageButton) child.setEnabled(enabled);
+            if (child instanceof android.view.ViewGroup) setFolderControlsEnabled((android.view.ViewGroup) child, enabled);
         }
     }
     private void renderDevices(ServerState.Snapshot snapshot) {
@@ -398,5 +459,9 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onDestroy() {
         handler.removeCallbacksAndMessages(null); io.shutdownNow(); super.onDestroy();
+    }
+    @Override protected void onSaveInstanceState(Bundle saved) {
+        saved.putString("pendingWriteId", pendingWriteId);
+        super.onSaveInstanceState(saved);
     }
 }

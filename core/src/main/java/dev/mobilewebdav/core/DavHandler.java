@@ -1,6 +1,7 @@
 package dev.mobilewebdav.core;
 
 import java.io.IOException;
+import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Base64;
@@ -9,12 +10,14 @@ import java.util.List;
 final class DavHandler {
     private final ResourceStore store;
     private final byte[] credentials;
+    private final DavMutations mutations;
 
     DavHandler(ResourceStore store, String username, String password) {
         if (username.isEmpty() || username.contains(":") || password.isEmpty()) {
             throw new IllegalArgumentException("Username and password are required");
         }
         this.store = store;
+        mutations = new DavMutations(store);
         credentials = (username + ":" + password).getBytes(StandardCharsets.UTF_8);
     }
 
@@ -31,12 +34,43 @@ final class DavHandler {
                 .header("WWW-Authenticate", "Basic realm=\"Mobile WebDAV\", charset=\"UTF-8\"");
     }
 
+    /** Reject writes before consuming uploads or accepting Expect: 100-continue. */
+    HttpResponse preflight(HttpRequest request) {
+        if (!DavMutations.supports(request.method)) {
+            return request.method.equals("OPTIONS") || request.method.equals("PROPFIND")
+                    || request.method.equals("GET") || request.method.equals("HEAD") ? null
+                    : HttpResponse.error(405, "Method unsupported");
+        }
+        try {
+            synchronized (mutations) { mutations.preflight(request); }
+            return null;
+        } catch (HttpRequest.Failure e) { return HttpResponse.error(e.status, e.getMessage()); }
+        catch (IllegalArgumentException e) { return HttpResponse.error(400, "Invalid path"); }
+        catch (SecurityException e) { return HttpResponse.error(403, "Directory write permission unavailable"); }
+        catch (IOException e) { return HttpResponse.error(503, "Document provider unavailable"); }
+    }
+
     HttpResponse handle(HttpRequest request) {
         try {
             if (!authenticated(request)) return unauthorized();
-            if ("OPTIONS".equals(request.method)) return HttpResponse.text(200, "text/plain", "");
+            if ("OPTIONS".equals(request.method)) {
+                ResourceStore.Node node = mutations.resolve(DavPath.parse(request.target).segments);
+                boolean writable = node != null && store.writable(node);
+                // Clients discover server capabilities at the virtual root, even though
+                // creating or deleting mounts there is forbidden.
+                if (node != null && node.id.isEmpty()) {
+                    for (ResourceStore.Node child : store.children(node)) writable |= store.writable(child);
+                }
+                return HttpResponse.text(200, "text/plain", "").header("Allow", HttpResponse.READ_METHODS
+                        + (writable ? ", " + DavMutations.METHODS : ""));
+            }
+            if (DavMutations.supports(request.method)) {
+                synchronized (mutations) {
+                    return mutations.handle(request).header("Allow", HttpResponse.READ_METHODS + ", " + DavMutations.METHODS);
+                }
+            }
             if (!"GET".equals(request.method) && !"HEAD".equals(request.method) && !"PROPFIND".equals(request.method)) {
-                return HttpResponse.error(405, "This share is read-only");
+                return HttpResponse.error(405, "Method unsupported");
             }
             DavPath path = DavPath.parse(request.target);
             ResourceStore.Node node = store.root();
@@ -58,6 +92,8 @@ final class DavHandler {
             return HttpResponse.error(400, "Invalid path");
         } catch (SecurityException e) {
             return HttpResponse.error(403, "Directory permission unavailable; select the folder again");
+        } catch (SocketTimeoutException e) {
+            return HttpResponse.error(408, "Request timed out");
         } catch (IOException e) {
             return HttpResponse.error(503, "Document provider unavailable");
         }
@@ -92,7 +128,8 @@ final class DavHandler {
                 + "background:#f5f7fb;color:#16304d}a{color:#1256af;text-decoration:none}li{padding:16px;background:white;"
                 + "margin:8px 0;border-radius:12px;list-style:none;overflow-wrap:anywhere}ul{padding:0}"
                 + "small{color:#66758a;float:right}h1{font-size:24px}</style><h1>");
-        b.append(DavPath.xml(directory.name)).append("</h1><p>手机文件 · 只读共享</p><ul>");
+        b.append(DavPath.xml(directory.name)).append("</h1><p>手机文件 · ")
+                .append(store.writable(directory) ? "读写共享" : directory.id.isEmpty() ? "目录共享" : "只读共享").append("</p><ul>");
         if (!path.segments.isEmpty()) b.append("<li><a href=\"../\">← 上级目录</a></li>");
         for (ResourceStore.Node node : children) {
             b.append("<li><a href=\"").append(DavPath.xml(base + DavPath.encode(node.name) + (node.directory ? "/" : "")))

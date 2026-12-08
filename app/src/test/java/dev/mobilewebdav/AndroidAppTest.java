@@ -8,6 +8,11 @@ import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.net.Uri;
 import android.provider.DocumentsContract;
+import android.content.Intent;
+import android.os.ParcelFileDescriptor;
+import android.os.CancellationSignal;
+import android.provider.DocumentsProvider;
+import android.widget.Switch;
 import android.widget.EditText;
 import android.view.View;
 import android.widget.TextView;
@@ -20,10 +25,16 @@ import java.util.List;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.time.Duration;
+import java.io.File;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.file.Files;
 import dev.mobilewebdav.core.ResourceStore;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
+import org.junit.Rule;
+import org.junit.rules.TemporaryFolder;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RuntimeEnvironment;
@@ -36,6 +47,7 @@ import static org.junit.Assert.*;
 @RunWith(org.robolectric.RobolectricTestRunner.class)
 @Config(sdk = {26, 34})
 public class AndroidAppTest {
+    @Rule public TemporaryFolder temporary = new TemporaryFolder();
     private Context context;
     private Uri tree;
 
@@ -141,7 +153,82 @@ public class AndroidAppTest {
         assertEquals("legacy", again.username);
         assertEquals("pass12345", again.password);
         assertEquals(8081, again.port);
+        assertFalse(again.folders.get(0).writable);
         assertFalse(context.getSharedPreferences("share", 0).contains("tree"));
+    }
+    @Test public void directoryPermissionsDefaultToReadOnlyAndPersistIndependently() throws Exception {
+        List<SharedFolder> folders = new ArrayList<>();
+        SharedFolder first = SharedFolder.create(context, tree, "First", folders);
+        folders.add(first);
+        folders.add(SharedFolder.create(context, DocumentsContract.buildTreeDocumentUri("test.documents", "second"),
+                "Second", folders).withWritable(true));
+        new ShareConfig(folders, "viewer", "pass12345", 8080).save(context);
+        ShareConfig restored = ShareConfig.load(context);
+        assertFalse(restored.folders.get(0).writable);
+        assertTrue(restored.folders.get(1).writable);
+        assertEquals(first.id, restored.folders.get(0).id);
+        org.json.JSONObject legacy = folders.get(1).json();
+        legacy.remove("writable");
+        assertFalse(SharedFolder.fromJson(legacy).writable);
+    }
+    @Test public void directorySwitchPersistsPermissionAndIsDisabledDuringSharing() {
+        config(tree, "Movies", "viewer", "pass12345", 8080).save(context);
+        context.getContentResolver().takePersistableUriPermission(tree,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity activity = controller.get();
+        assertFalse(((Switch) activity.findViewById(R.id.folder_writable)).isChecked());
+        ((Switch) activity.findViewById(R.id.folder_writable)).setChecked(true);
+        assertTrue(ShareConfig.load(context).folders.get(0).writable);
+        assertTrue(((Switch) activity.findViewById(R.id.folder_writable)).getText().toString().contains("读写"));
+        ((Switch) activity.findViewById(R.id.folder_writable)).setChecked(false);
+        assertFalse(ShareConfig.load(context).folders.get(0).writable);
+        ServerState.running = true;
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(Duration.ofSeconds(1));
+        assertFalse(activity.findViewById(R.id.folder_writable).isEnabled());
+        controller.pause().stop().destroy();
+    }
+    @Test public void enablingAnOldReadOnlyGrantRequestsTheSameDirectoryWithoutChangingPolicy() {
+        config(tree, "Movies", "viewer", "pass12345", 8080).save(context);
+        context.getContentResolver().takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity activity = controller.get();
+        ((Switch) activity.findViewById(R.id.folder_writable)).setChecked(true);
+        org.robolectric.shadows.ShadowActivity.IntentForResult request =
+                org.robolectric.Shadows.shadowOf(activity).getNextStartedActivityForResult();
+        assertEquals(Intent.ACTION_OPEN_DOCUMENT_TREE, request.intent.getAction());
+        assertEquals(tree, request.intent.getParcelableExtra(DocumentsContract.EXTRA_INITIAL_URI));
+        assertTrue((request.intent.getFlags() & Intent.FLAG_GRANT_WRITE_URI_PERMISSION) != 0);
+        assertFalse(ShareConfig.load(context).folders.get(0).writable);
+        activity.onActivityResult(request.requestCode, android.app.Activity.RESULT_CANCELED, null);
+        assertFalse(((Switch) activity.findViewById(R.id.folder_writable)).isChecked());
+        controller.pause().stop().destroy();
+    }
+    @Test public void safCreatesWritesTruncatesRenamesAndDeletesProviderDocuments() throws Exception {
+        File directory = temporary.newFolder("documents");
+        WriteDocuments provider = new WriteDocuments(directory);
+        ProviderInfo info = new ProviderInfo();
+        info.authority = "write.documents"; info.exported = true; info.grantUriPermissions = true;
+        info.readPermission = info.writePermission = "android.permission.MANAGE_DOCUMENTS";
+        provider.attachInfo(context, info);
+        ShadowContentResolver.registerProviderInternal(info.authority, provider);
+        Uri writeTree = DocumentsContract.buildTreeDocumentUri(info.authority, "root");
+        SafResourceStore store = new SafResourceStore(context.getContentResolver(), writeTree);
+        ResourceStore.Node root = store.root();
+        ResourceStore.Node folder = store.create(root, "文件夹", "httpd/unix-directory");
+        assertTrue(folder.directory);
+        ResourceStore.Node file = store.create(folder, "测试.txt", "text/plain");
+        try (OutputStream output = store.write(file)) { output.write(new byte[]{1, 2, 3, 4}); }
+        try (OutputStream output = store.write(file)) { output.write(new byte[]{8}); }
+        assertArrayEquals(new byte[]{8}, Files.readAllBytes(new File(directory, "文件夹/测试.txt").toPath()));
+        ResourceStore.Node renamed = store.rename(file, folder, "新名.txt");
+        assertEquals("新名.txt", renamed.name);
+        assertNull(store.child(folder, "测试.txt"));
+        assertNotNull(store.child(folder, "新名.txt"));
+        store.delete(folder);
+        assertFalse(new File(directory, "文件夹").exists());
+        try { store.delete(root); fail("Root deletion must be refused"); }
+        catch (SecurityException expected) { assertTrue(directory.exists()); }
     }
     @Test public void multipleDirectoriesHaveStableUniqueNamesAndCompletePaths() {
         Uri firstTree = DocumentsContract.buildTreeDocumentUri("com.android.externalstorage.documents", "primary:Documents/Movies");
@@ -354,5 +441,69 @@ public class AndroidAppTest {
         @Override public Uri insert(Uri uri, ContentValues values) { throw new UnsupportedOperationException(); }
         @Override public int delete(Uri uri, String selection, String[] args) { throw new UnsupportedOperationException(); }
         @Override public int update(Uri uri, ContentValues values, String selection, String[] args) { throw new UnsupportedOperationException(); }
+    }
+    private static final class WriteDocuments extends DocumentsProvider {
+        private final File base;
+        WriteDocuments(File base) { this.base = base; }
+        @Override public boolean onCreate() { return true; }
+        private File file(String id) { return id.equals("root") ? base : new File(base, id.substring(5)); }
+        private String id(File file) { return "root/" + base.toPath().relativize(file.toPath()).toString(); }
+        private void row(MatrixCursor cursor, File file) {
+            MatrixCursor.RowBuilder row = cursor.newRow();
+            for (String column : cursor.getColumnNames()) {
+                switch (column) {
+                    case DocumentsContract.Document.COLUMN_DOCUMENT_ID: row.add(file.equals(base) ? "root" : id(file)); break;
+                    case DocumentsContract.Document.COLUMN_DISPLAY_NAME: row.add(file.getName()); break;
+                    case DocumentsContract.Document.COLUMN_MIME_TYPE:
+                        row.add(file.isDirectory() ? DocumentsContract.Document.MIME_TYPE_DIR : "text/plain"); break;
+                    case DocumentsContract.Document.COLUMN_SIZE: row.add(file.length()); break;
+                    case DocumentsContract.Document.COLUMN_LAST_MODIFIED: row.add(file.lastModified()); break;
+                    case DocumentsContract.Document.COLUMN_FLAGS: row.add(file.isDirectory()
+                            ? DocumentsContract.Document.FLAG_DIR_SUPPORTS_CREATE | DocumentsContract.Document.FLAG_SUPPORTS_DELETE
+                            : DocumentsContract.Document.FLAG_SUPPORTS_WRITE | DocumentsContract.Document.FLAG_SUPPORTS_DELETE
+                            | DocumentsContract.Document.FLAG_SUPPORTS_RENAME); break;
+                    default: row.add(null); break;
+                }
+            }
+        }
+        @Override public Cursor queryRoots(String[] projection) { return new MatrixCursor(new String[]{"root_id"}); }
+        @Override public Cursor queryDocument(String documentId, String[] projection) {
+            MatrixCursor cursor = new MatrixCursor(projection);
+            File file = file(documentId);
+            if (file.exists()) row(cursor, file);
+            return cursor;
+        }
+        @Override public Cursor queryChildDocuments(String parentId, String[] projection, String sortOrder) {
+            MatrixCursor cursor = new MatrixCursor(projection);
+            File[] children = file(parentId).listFiles();
+            if (children != null) for (File child : children) row(cursor, child);
+            return cursor;
+        }
+        @Override public boolean isChildDocument(String parentId, String documentId) {
+            return documentId.startsWith(parentId + "/");
+        }
+        @Override public ParcelFileDescriptor openDocument(String documentId, String mode, CancellationSignal signal)
+                throws java.io.FileNotFoundException {
+            return ParcelFileDescriptor.open(file(documentId), ParcelFileDescriptor.parseMode(mode));
+        }
+        @Override public String createDocument(String parentId, String mime, String name) throws java.io.FileNotFoundException {
+            File result = new File(file(parentId), name);
+            try {
+                if (!(mime.equals(DocumentsContract.Document.MIME_TYPE_DIR) ? result.mkdir() : result.createNewFile()))
+                    throw new IOException("Cannot create");
+                return id(result);
+            } catch (IOException e) { throw new java.io.FileNotFoundException(e.toString()); }
+        }
+        @Override public String renameDocument(String documentId, String name) throws java.io.FileNotFoundException {
+            File source = file(documentId), target = new File(source.getParentFile(), name);
+            if (!source.renameTo(target)) throw new java.io.FileNotFoundException("Cannot rename");
+            return id(target);
+        }
+        @Override public void deleteDocument(String documentId) throws java.io.FileNotFoundException {
+            File target = file(documentId);
+            File[] children = target.listFiles();
+            if (children != null) for (File child : children) deleteDocument(id(child));
+            if (!target.delete()) throw new java.io.FileNotFoundException("Cannot delete");
+        }
     }
 }

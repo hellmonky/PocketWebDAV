@@ -142,21 +142,29 @@ public final class WebDavServer implements Closeable {
                         }
                     }
                     final String peerAgent = agent;
+                    request.activity = () -> {
+                        if (socket.isClosed()) throw new IOException("Transfer interrupted");
+                        c.touched = System.nanoTime();
+                    };
                     String expect = request.header("expect");
                     if (response != null) {
                         // A disabled device must not read a body or open a resource.
                     } else if (expect != null && !expect.equalsIgnoreCase("100-continue")) {
                         response = HttpResponse.error(417, "Unsupported expectation");
                     } else {
-                        if (expect != null) {
+                        response = handler.preflight(request);
+                        if (response == null && expect != null) {
                             socket.getOutputStream().write("HTTP/1.1 100 Continue\r\n\r\n".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
                             socket.getOutputStream().flush();
                         }
-                        request.readBody(in, n -> {
-                            c.touched = System.nanoTime();
-                            if (listener != null) listener.transferred(client, peerAgent, 0, n);
-                        });
-                        response = handler.handle(request);
+                        if (response == null) {
+                            socket.setSoTimeout(60000);
+                            request.readBody(in, n -> {
+                                c.touched = System.nanoTime();
+                                if (listener != null) listener.transferred(client, peerAgent, 0, n);
+                            });
+                            response = handler.handle(request);
+                        }
                     }
                 }
             } catch (HttpRequest.Failure e) {

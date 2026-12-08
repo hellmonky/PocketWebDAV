@@ -7,6 +7,7 @@
     <item name="setup_page" type="id" />
     <item name="sharing_page" type="id" />
     <item name="folder_list" type="id" />
+    <item name="folder_writable" type="id" />
     <item name="add_folder" type="id" />
     <item name="username" type="id" />
     <item name="password" type="id" />

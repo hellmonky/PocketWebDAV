@@ -80,7 +80,9 @@ public final class WebDavService extends Service {
                 for (SharedFolder folder : config.folders) {
                     SafResourceStore store = new SafResourceStore(getContentResolver(), folder.tree);
                     store.root(); // Verify every retained grant before exposing a port.
-                    mounts.add(new MultiShareStore.Mount(folder.id, folder.mountName, store));
+                    if (folder.writable && !SafResourceStore.hasWritePermission(getContentResolver(), folder.tree))
+                        throw new SecurityException("Directory write grant unavailable");
+                    mounts.add(new MultiShareStore.Mount(folder.id, folder.mountName, store, folder.writable));
                 }
                 MultiShareStore store = new MultiShareStore(mounts);
                 if (destroyed) return;
@@ -114,7 +116,8 @@ public final class WebDavService extends Service {
                         acquireLocks();
                         registerDiscovery(config.port);
                         getSystemService(NotificationManager.class).notify(NOTIFICATION_ID,
-                                notification(config.folders.size() + " 个目录 · 端口 " + config.port + " · 只读"));
+                                notification(config.folders.size() + " 个目录 · 端口 " + config.port
+                                        + " · " + config.folders.stream().filter(folder -> folder.writable).count() + " 个可写"));
                     } catch (RuntimeException e) {
                         ServerState.error = "后台运行资源不可用，请重新开始共享";
                         stopSelf();
@@ -124,7 +127,7 @@ public final class WebDavService extends Service {
                 if (created != null) created.close();
                 pendingServer = null;
                 String error = e instanceof java.net.BindException ? "端口已被占用，请更换端口后重试"
-                        : "无法读取共享目录，请重新选择文件夹后再试";
+                        : "共享目录授权不可用，请检查读写权限或重新选择目录";
                 main.post(() -> {
                     if (destroyed) return;
                     ServerState.starting = false;

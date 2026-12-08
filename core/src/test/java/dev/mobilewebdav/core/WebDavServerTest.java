@@ -9,8 +9,10 @@ import org.w3c.dom.Document;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.io.RandomAccessFile;
 import java.net.InetAddress;
 import java.net.Socket;
@@ -25,7 +27,9 @@ import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import javax.xml.parsers.DocumentBuilderFactory;
 import static org.junit.Assert.*;
 
@@ -212,9 +216,205 @@ public class WebDavServerTest {
 
     @Test public void mutationMethodsNeverModifyTheSharedFiles() throws Exception {
         for (String method : Arrays.asList("PUT", "DELETE", "MOVE", "COPY", "MKCOL", "PROPPATCH", "LOCK", "UNLOCK", "POST")) {
-            assertEquals(method, 405, exchange(method, "/video.mp4", "", null, true).status);
+            assertEquals(method, DavMutations.supports(method) ? 403 : 405,
+                    exchange(method, "/video.mp4", "Destination: /copy.mp4\r\n", null, true).status);
         }
         assertArrayEquals(video, Files.readAllBytes(new File(directory, "video.mp4").toPath()));
+    }
+
+    private File writableShares() throws Exception {
+        return writableShares(null);
+    }
+    private File writableShares(WebDavServer.Listener listener) throws Exception {
+        server.close();
+        File writable = temporary.newFolder("writable");
+        server = new WebDavServer(new MultiShareStore(Arrays.asList(
+                new MultiShareStore.Mount("read", "Read", store),
+                new MultiShareStore.Mount("write", "Write", new FileStore(writable), true))),
+                "webdav", "testpass123", listener);
+        server.start(InetAddress.getLoopbackAddress(), 0);
+        return writable;
+    }
+    @Test public void uploadContinueAndTelemetryCountOnlyTransferredPayloads() throws Exception {
+        AtomicLong received = new AtomicLong();
+        writableShares(new WebDavServer.Listener() {
+            @Override public void transferred(String client, String agent, long sent, long count) { received.addAndGet(count); }
+            @Override public void completed(String client, String method, String path, int status, long bytes, boolean interrupted) {}
+            @Override public void failed(String message) { fail(message); }
+        });
+        try (Socket socket = socket()) {
+            socket.getOutputStream().write(("PUT /Write/upload HTTP/1.1\r\nAuthorization: " + AUTH
+                    + "\r\nExpect: 100-continue\r\nContent-Length: 3\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+            byte[] interim = new byte[25];
+            readFully(socket.getInputStream(), interim);
+            assertEquals("HTTP/1.1 100 Continue\r\n\r\n", new String(interim, StandardCharsets.US_ASCII));
+            socket.getOutputStream().write(new byte[]{1, 2, 3});
+            assertEquals(201, readReply(socket.getInputStream()).status);
+        }
+        assertEquals(3, received.get());
+        assertEquals(201, raw("PUT /Write/chunks HTTP/1.1\r\nAuthorization: " + AUTH
+                + "\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nab\r\n3\r\ncde\r\n0\r\n\r\n").status);
+        assertEquals(8, received.get());
+        assertEquals(201, exchange("COPY", "/Read/video.mp4", "Destination: /Write/copy.mp4\r\n", null, true).status);
+        assertEquals(8, received.get());
+        assertEquals(403, raw("PUT /Read/video.mp4 HTTP/1.1\r\nAuthorization: " + AUTH
+                + "\r\nExpect: 100-continue\r\nContent-Length: 3\r\n\r\n").status);
+        assertEquals(8, received.get());
+    }
+    @Test public void disablingADeviceCancelsItsServerSideCopyAndRemovesPartialDestination() throws Exception {
+        server.close();
+        File target = temporary.newFolder("copy-target");
+        CountDownLatch copying = new CountDownLatch(1), release = new CountDownLatch(1), completed = new CountDownLatch(1);
+        FileStore blocked = new FileStore(directory) {
+            @Override public ReadHandle open(Node node) throws IOException {
+                ReadHandle handle = super.open(node);
+                InputStream input = new FilterInputStream(handle.stream()) {
+                    @Override public int read(byte[] bytes, int offset, int length) throws IOException {
+                        copying.countDown();
+                        try { if (!release.await(5, TimeUnit.SECONDS)) throw new IOException("Copy did not resume"); }
+                        catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new IOException(e); }
+                        return super.read(bytes, offset, length);
+                    }
+                };
+                return new ReadHandle() {
+                    @Override public InputStream stream() { return input; }
+                    @Override public long size() { return handle.size(); }
+                    @Override public boolean seekable() { return handle.seekable(); }
+                    @Override public void seek(long offset) throws IOException { handle.seek(offset); }
+                    @Override public void close() throws IOException { handle.close(); }
+                };
+            }
+        };
+        server = new WebDavServer(new MultiShareStore(Arrays.asList(
+                new MultiShareStore.Mount("read", "Read", blocked),
+                new MultiShareStore.Mount("write", "Write", new FileStore(target), true))),
+                "webdav", "testpass123", new WebDavServer.Listener() {
+                    @Override public void completed(String client, String method, String path, int status, long bytes, boolean interrupted) {
+                        completed.countDown();
+                    }
+                    @Override public void failed(String message) { fail(message); }
+                });
+        server.start(InetAddress.getLoopbackAddress(), 0);
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Future<?> copy = executor.submit(() -> {
+                try { exchange("COPY", "/Read/video.mp4", "Destination: /Write/partial.mp4\r\n", null, true); }
+                catch (Exception expected) { return; }
+                fail("Disabled connection must be interrupted");
+            });
+            assertTrue(copying.await(5, TimeUnit.SECONDS));
+            server.setClientEnabled(InetAddress.getLoopbackAddress().getHostAddress(), false);
+            release.countDown();
+            copy.get(5, TimeUnit.SECONDS);
+            assertTrue(completed.await(5, TimeUnit.SECONDS));
+            assertFalse(new File(target, "partial.mp4").exists());
+            assertArrayEquals(video, Files.readAllBytes(new File(directory, "video.mp4").toPath()));
+        } finally { release.countDown(); executor.shutdownNow(); }
+    }
+
+    @Test public void mountPermissionsAndRootProtectionApplyBeforeReadingUploads() throws Exception {
+        File writable = writableShares();
+        assertFalse(exchange("OPTIONS", "/Read/", "", null, true).headers.get("allow").contains("PUT"));
+        assertTrue(exchange("OPTIONS", "/Write/", "", null, true).headers.get("allow").contains("PUT"));
+        assertTrue(exchange("OPTIONS", "/", "", null, true).headers.get("allow").contains("PUT"));
+        for (String method : Arrays.asList("PUT", "MKCOL", "DELETE", "MOVE")) {
+            assertEquals(403, exchange(method, "/Read/video.mp4",
+                    "Destination: /Write/forbidden.mp4\r\n", new byte[]{1}, true).status);
+        }
+        assertEquals(403, raw("PUT /Read/video.mp4 HTTP/1.1\r\nAuthorization: " + AUTH
+                + "\r\nExpect: 100-continue\r\nContent-Length: 5000000000\r\n\r\n").status);
+        assertEquals(403, exchange("MKCOL", "/NewMount", "", null, true).status);
+        assertEquals(403, exchange("DELETE", "/Write/", "", null, true).status);
+        assertEquals(403, exchange("MOVE", "/Write/", "Destination: /Read/moved\r\n", null, true).status);
+        assertEquals(401, exchange("PUT", "/Write/unauthorized", "", new byte[]{1}, false).status);
+        assertArrayEquals(video, Files.readAllBytes(new File(directory, "video.mp4").toPath()));
+        assertEquals(0, writable.list().length);
+    }
+
+    @Test public void largeUploadsOverwriteTruncateAndCreateEmptyFiles() throws Exception {
+        File writable = writableShares();
+        Reply created = exchange("PUT", "/Write/%E4%B8%AD%E6%96%87%20%2B.mp4", "Content-Type: video/mp4\r\n", video, true);
+        assertEquals(201, created.status);
+        assertArrayEquals(video, Files.readAllBytes(new File(writable, "中文 +.mp4").toPath()));
+        assertArrayEquals(video, exchange("GET", "/Write/%E4%B8%AD%E6%96%87%20%2B.mp4", "", null, true).body);
+        assertEquals(204, exchange("PUT", "/Write/%E4%B8%AD%E6%96%87%20%2B.mp4", "", new byte[]{6, 7}, true).status);
+        assertArrayEquals(new byte[]{6, 7}, Files.readAllBytes(new File(writable, "中文 +.mp4").toPath()));
+        assertEquals(201, exchange("PUT", "/Write/empty", "", new byte[0], true).status);
+        assertEquals(0, new File(writable, "empty").length());
+    }
+
+    @Test public void chunkedUploadsStreamAndRejectInvalidOrConflictingFraming() throws Exception {
+        File writable = writableShares();
+        String request = "PUT /Write/chunked.mp4 HTTP/1.1\r\nAuthorization: " + AUTH
+                + "\r\nTransfer-Encoding: chunked\r\n\r\n"
+                + Integer.toHexString(video.length) + ";client=test\r\n"
+                + new String(video, StandardCharsets.ISO_8859_1) + "\r\n"
+                + "3\r\nabc\r\n0\r\nX-Upload: complete\r\n\r\n";
+        assertEquals(201, raw(request).status);
+        byte[] expected = Arrays.copyOf(video, video.length + 3);
+        System.arraycopy(new byte[]{'a', 'b', 'c'}, 0, expected, video.length, 3);
+        assertArrayEquals(expected, Files.readAllBytes(new File(writable, "chunked.mp4").toPath()));
+        assertEquals(400, raw("PUT /Write/conflict HTTP/1.1\r\nAuthorization: " + AUTH
+                + "\r\nTransfer-Encoding: chunked\r\nContent-Length: 1\r\n\r\n").status);
+        assertEquals(400, raw("PUT /Write/invalid HTTP/1.1\r\nAuthorization: " + AUTH
+                + "\r\nTransfer-Encoding: chunked\r\n\r\nwrong\r\n").status);
+        assertFalse(new File(writable, "invalid").exists());
+        assertEquals(411, exchange("PUT", "/Write/unframed", "", null, true).status);
+        assertFalse(new File(writable, "unframed").exists());
+    }
+
+    @Test public void incompleteUploadsRemoveNewFilesAndConditionsPreventOverwrite() throws Exception {
+        File writable = writableShares();
+        try (Socket socket = socket()) {
+            socket.getOutputStream().write(("PUT /Write/incomplete HTTP/1.1\r\nAuthorization: " + AUTH
+                    + "\r\nContent-Length: 100\r\n\r\nshort").getBytes(StandardCharsets.US_ASCII));
+            socket.shutdownOutput();
+            assertEquals(400, readReply(socket.getInputStream()).status);
+        }
+        assertFalse(new File(writable, "incomplete").exists());
+        Files.write(new File(writable, "existing").toPath(), new byte[]{9});
+        assertEquals(412, exchange("PUT", "/Write/existing", "If-None-Match: *\r\n", new byte[]{1}, true).status);
+        assertArrayEquals(new byte[]{9}, Files.readAllBytes(new File(writable, "existing").toPath()));
+        assertEquals(412, exchange("PUT", "/Write/missing", "If-Match: *\r\n", new byte[]{1}, true).status);
+        assertEquals(409, exchange("PUT", "/Write/missing/child", "", new byte[]{1}, true).status);
+        assertEquals(400, exchange("PUT", "/Write/existing", "Content-Range: bytes 0-0/1\r\n", new byte[]{1}, true).status);
+    }
+
+    @Test public void directoriesCopyMoveAndDeleteRespectBothMountPermissions() throws Exception {
+        File writable = writableShares();
+        assertEquals(201, exchange("MKCOL", "/Write/Folder", "", null, true).status);
+        assertEquals(405, exchange("MKCOL", "/Write/Folder", "", null, true).status);
+        assertEquals(415, exchange("MKCOL", "/Write/Body", "", new byte[]{1}, true).status);
+        assertEquals(201, exchange("COPY", "/Read/video.mp4", "Destination: /Write/Folder/copied.mp4\r\n", null, true).status);
+        assertArrayEquals(video, Files.readAllBytes(new File(writable, "Folder/copied.mp4").toPath()));
+        assertEquals(403, exchange("MOVE", "/Read/video.mp4", "Destination: /Write/Folder/moved.mp4\r\n", null, true).status);
+        assertEquals(403, exchange("COPY", "/Write/Folder/copied.mp4", "Destination: /Read/copied.mp4\r\n", null, true).status);
+        assertEquals(403, exchange("MOVE", "/Write/Folder/copied.mp4", "Destination: /Read/copied.mp4\r\n", null, true).status);
+        assertEquals(201, exchange("MOVE", "/Write/Folder/copied.mp4", "Destination: /Write/renamed.mp4\r\n", null, true).status);
+        assertFalse(new File(writable, "Folder/copied.mp4").exists());
+        assertArrayEquals(video, Files.readAllBytes(new File(writable, "renamed.mp4").toPath()));
+        assertEquals(201, exchange("COPY", "/Read/%E7%94%B5%E5%BD%B1", "Destination: /Write/Tree\r\n", null, true).status);
+        assertArrayEquals(new byte[]{8, 9}, Files.readAllBytes(new File(writable, "Tree/nested.mp4").toPath()));
+        assertEquals(201, exchange("COPY", "/Write/Tree", "Destination: /Write/Shallow\r\nDepth: 0\r\n", null, true).status);
+        assertEquals(0, new File(writable, "Shallow").list().length);
+        assertEquals(204, exchange("DELETE", "/Write/Tree", "", null, true).status);
+        assertFalse(new File(writable, "Tree").exists());
+        assertTrue(new File(directory, "电影/nested.mp4").exists());
+    }
+
+    @Test public void destinationsAndOverwriteAreValidatedBeforeChangingEitherResource() throws Exception {
+        File writable = writableShares();
+        Files.write(new File(writable, "source").toPath(), new byte[]{1});
+        Files.write(new File(writable, "target").toPath(), new byte[]{2});
+        assertEquals(412, exchange("MOVE", "/Write/source", "Destination: /Write/target\r\nOverwrite: F\r\n", null, true).status);
+        assertArrayEquals(new byte[]{2}, Files.readAllBytes(new File(writable, "target").toPath()));
+        assertEquals(502, exchange("COPY", "/Write/source", "Destination: http://other.example/target\r\n", null, true).status);
+        assertEquals(400, exchange("COPY", "/Write/source", "Destination: /Write/%2e%2e/target\r\n", null, true).status);
+        assertEquals(400, exchange("COPY", "/Write/source", "Destination: /Write/target\r\nOverwrite: bad\r\n", null, true).status);
+        assertEquals(403, exchange("MOVE", "/Write/source", "Destination: /Write/source/child\r\n", null, true).status);
+        assertEquals(204, exchange("COPY", "/Write/source", "Destination: http://localhost/Write/target\r\n", null, true).status);
+        assertArrayEquals(new byte[]{1}, Files.readAllBytes(new File(writable, "target").toPath()));
+        assertTrue(new File(writable, "source").exists());
     }
 
     @Test public void validatorsAndIfRangeDoNotAcceptWeakEtagsForPartialContent() throws Exception {
@@ -442,7 +642,7 @@ public class WebDavServerTest {
         Reply(int status, Map<String, String> headers, byte[] body) { this.status = status; this.headers = headers; this.body = body; }
         String text() { return new String(body, StandardCharsets.UTF_8); }
     }
-    private static final class FileStore implements ResourceStore {
+    private static class FileStore implements ResourceStore {
         final File root;
         volatile boolean unknown;
         FileStore(File root) { this.root = root; }
@@ -474,6 +674,24 @@ public class WebDavServerTest {
                 @Override public void seek(long offset) throws IOException { file.seek(offset); }
                 @Override public void close() throws IOException { file.close(); }
             };
+        }
+        @Override public Node create(Node parent, String name, String mime) throws IOException {
+            File file = new File(parent.id, name);
+            if (!(mime.equals("httpd/unix-directory") ? file.mkdir() : file.createNewFile()))
+                throw new IOException("Cannot create " + file);
+            return node(file);
+        }
+        @Override public OutputStream write(Node node) throws IOException {
+            return Files.newOutputStream(new File(node.id).toPath());
+        }
+        @Override public void delete(Node node) throws IOException {
+            if (node.directory) for (Node child : children(node)) delete(child);
+            Files.delete(new File(node.id).toPath());
+        }
+        @Override public Node rename(Node node, Node parent, String name) throws IOException {
+            File target = new File(parent.id, name);
+            Files.move(new File(node.id).toPath(), target.toPath());
+            return node(target);
         }
     }
 }

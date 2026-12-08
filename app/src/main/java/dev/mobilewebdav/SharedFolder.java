@@ -13,10 +13,18 @@ import org.json.JSONObject;
 final class SharedFolder {
     final String id, name, displayPath, mountName;
     final Uri tree;
+    final boolean writable;
 
     SharedFolder(String id, Uri tree, String name, String displayPath, String mountName) {
+        this(id, tree, name, displayPath, mountName, false);
+    }
+    private SharedFolder(String id, Uri tree, String name, String displayPath, String mountName, boolean writable) {
         this.id = id; this.tree = tree; this.name = name;
         this.displayPath = displayPath; this.mountName = mountName;
+        this.writable = writable;
+    }
+    SharedFolder withWritable(boolean value) {
+        return new SharedFolder(id, tree, name, displayPath, mountName, value);
     }
     static SharedFolder create(Context context, Uri tree, String name, List<SharedFolder> folders) {
         String base = name.replaceAll("[/\\\\\\p{Cntrl}]", "_");
@@ -57,10 +65,10 @@ final class SharedFolder {
     }
     JSONObject json() throws JSONException {
         return new JSONObject().put("id", id).put("tree", tree.toString()).put("name", name)
-                .put("path", displayPath).put("mount", mountName);
+                .put("path", displayPath).put("mount", mountName).put("writable", writable);
     }
     static SharedFolder fromJson(JSONObject json) throws JSONException {
         return new SharedFolder(json.getString("id"), Uri.parse(json.getString("tree")),
-                json.getString("name"), json.getString("path"), json.getString("mount"));
+                json.getString("name"), json.getString("path"), json.getString("mount"), json.optBoolean("writable", false));
     }
 }

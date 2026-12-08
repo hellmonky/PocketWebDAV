@@ -1,6 +1,7 @@
 package dev.mobilewebdav;
 
 import android.content.ContentResolver;
+import android.content.UriPermission;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.ParcelFileDescriptor;
@@ -12,6 +13,7 @@ import android.webkit.MimeTypeMap;
 import dev.mobilewebdav.core.ResourceStore;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -24,7 +26,8 @@ final class SafResourceStore implements ResourceStore {
             DocumentsContract.Document.COLUMN_DISPLAY_NAME,
             DocumentsContract.Document.COLUMN_MIME_TYPE,
             DocumentsContract.Document.COLUMN_SIZE,
-            DocumentsContract.Document.COLUMN_LAST_MODIFIED
+            DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+            DocumentsContract.Document.COLUMN_FLAGS
     };
     private final ContentResolver resolver;
     private final Uri tree;
@@ -37,9 +40,14 @@ final class SafResourceStore implements ResourceStore {
     }
 
     private Uri document(String id) { return DocumentsContract.buildDocumentUriUsingTree(tree, id); }
+    static boolean hasWritePermission(ContentResolver resolver, Uri tree) {
+        for (UriPermission grant : resolver.getPersistedUriPermissions())
+            if (grant.getUri().equals(tree) && grant.isReadPermission() && grant.isWritePermission()) return true;
+        return false;
+    }
 
     @Override public Node root() throws IOException {
-        try (Cursor c = resolver.query(document(rootId), PROJECTION, null, null, null)) {
+        try (Cursor c = resolver.query(document(rootId), PROJECTION, null, null)) {
             if (c == null || !c.moveToFirst()) throw new IOException("Folder is no longer available");
             Node root = node(c);
             if (!root.directory) throw new IOException("Selected document is not a folder");
@@ -49,7 +57,7 @@ final class SafResourceStore implements ResourceStore {
 
     @Override public Node child(Node parent, String name) throws IOException {
         Uri uri = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parent.id);
-        try (Cursor c = resolver.query(uri, PROJECTION, null, null, null)) {
+        try (Cursor c = resolver.query(uri, PROJECTION, null, null)) {
             if (c == null) throw new IOException("Cannot query folder");
             while (c.moveToNext()) {
                 Node node = node(c);
@@ -62,7 +70,7 @@ final class SafResourceStore implements ResourceStore {
     @Override public List<Node> children(Node parent) throws IOException {
         Uri uri = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parent.id);
         List<Node> result = new ArrayList<>();
-        try (Cursor c = resolver.query(uri, PROJECTION, null, null, null)) {
+        try (Cursor c = resolver.query(uri, PROJECTION, null, null)) {
             if (c == null) throw new IOException("Cannot query folder");
             while (c.moveToNext()) {
                 if (result.size() >= MAX_CHILDREN) throw new IOException("Folder exceeds 10000 entries");
@@ -128,6 +136,54 @@ final class SafResourceStore implements ResourceStore {
         } catch (RuntimeException e) {
             descriptor.close();
             throw e;
+        }
+    }
+    private void requireFlag(Node node, int flag) throws IOException {
+        try (Cursor cursor = resolver.query(document(node.id), PROJECTION, null, null)) {
+            if (cursor == null || !cursor.moveToFirst()) throw new IOException("Document unavailable");
+            if ((number(cursor, DocumentsContract.Document.COLUMN_FLAGS, 0) & flag) == 0)
+                throw new SecurityException("Document provider does not support this operation");
+        }
+    }
+    @Override public Node create(Node parent, String name, String mime) throws IOException {
+        if ("httpd/unix-directory".equals(mime)) mime = DocumentsContract.Document.MIME_TYPE_DIR;
+        requireFlag(parent, DocumentsContract.Document.FLAG_DIR_SUPPORTS_CREATE);
+        Uri created = DocumentsContract.createDocument(resolver, document(parent.id), mime, name);
+        if (created == null) throw new IOException("Cannot create document");
+        String id = DocumentsContract.getDocumentId(created);
+        try (Cursor cursor = resolver.query(document(id), PROJECTION, null, null)) {
+            if (cursor == null || !cursor.moveToFirst()) throw new IOException("Created document unavailable");
+            Node result = node(cursor);
+            if (!result.name.equals(name)) {
+                DocumentsContract.deleteDocument(resolver, document(id));
+                throw new IOException("Provider changed the requested name");
+            }
+            return result;
+        }
+    }
+    @Override public OutputStream write(Node file) throws IOException {
+        requireFlag(file, DocumentsContract.Document.FLAG_SUPPORTS_WRITE);
+        OutputStream output = resolver.openOutputStream(document(file.id), "wt");
+        if (output == null) throw new IOException("Cannot write document");
+        return output;
+    }
+    @Override public void delete(Node node) throws IOException {
+        if (node.id.equals(rootId)) throw new SecurityException("Cannot delete the authorized root");
+        requireFlag(node, DocumentsContract.Document.FLAG_SUPPORTS_DELETE);
+        if (!DocumentsContract.deleteDocument(resolver, document(node.id))) throw new IOException("Cannot delete document");
+    }
+    @Override public Node rename(Node node, Node parent, String name) throws IOException {
+        if (node.id.equals(rootId)) throw new SecurityException("Cannot rename the authorized root");
+        try (Cursor cursor = resolver.query(document(node.id), PROJECTION, null, null)) {
+            if (cursor == null || !cursor.moveToFirst()) throw new IOException("Document unavailable");
+            if ((number(cursor, DocumentsContract.Document.COLUMN_FLAGS, 0)
+                    & DocumentsContract.Document.FLAG_SUPPORTS_RENAME) == 0) return null;
+        }
+        Uri renamed = DocumentsContract.renameDocument(resolver, document(node.id), name);
+        if (renamed == null) throw new IOException("Cannot rename document");
+        try (Cursor cursor = resolver.query(renamed, PROJECTION, null, null)) {
+            if (cursor == null || !cursor.moveToFirst()) throw new IOException("Renamed document unavailable");
+            return node(cursor);
         }
     }
 }

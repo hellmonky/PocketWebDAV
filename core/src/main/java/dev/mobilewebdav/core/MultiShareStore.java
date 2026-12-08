@@ -1,6 +1,7 @@
 package dev.mobilewebdav.core;
 
 import java.io.IOException;
+import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -11,8 +12,13 @@ public final class MultiShareStore implements ResourceStore {
     public static final class Mount {
         public final String id, name;
         public final ResourceStore store;
+        public final boolean writable;
         public Mount(String id, String name, ResourceStore store) {
+            this(id, name, store, false);
+        }
+        public Mount(String id, String name, ResourceStore store, boolean writable) {
             this.id = id; this.name = name; this.store = store;
+            this.writable = writable;
         }
     }
     private final Map<String, Mount> mounts = new LinkedHashMap<>();
@@ -69,5 +75,39 @@ public final class MultiShareStore implements ResourceStore {
     }
     @Override public ReadHandle open(Node file) throws IOException {
         return mount(file).store.open(unwrap(file));
+    }
+    @Override public boolean writable(Node node) {
+        if (node.id.isEmpty()) return false;
+        try { return mount(node).writable; }
+        catch (IOException e) { return false; }
+    }
+    private Mount writableMount(Node node) throws IOException {
+        Mount entry = mount(node);
+        if (!entry.writable) throw new SecurityException("Read-only share");
+        return entry;
+    }
+    private void protectRoot(Mount entry, Node node) throws IOException {
+        if (unwrap(node).id.equals(entry.store.root().id)) throw new SecurityException("Cannot modify a share root");
+    }
+    @Override public Node create(Node parent, String name, String mime) throws IOException {
+        Mount entry = writableMount(parent);
+        return wrap(entry, entry.store.create(unwrap(parent), name, mime), false);
+    }
+    @Override public OutputStream write(Node file) throws IOException {
+        Mount entry = writableMount(file);
+        protectRoot(entry, file);
+        return entry.store.write(unwrap(file));
+    }
+    @Override public void delete(Node node) throws IOException {
+        Mount entry = writableMount(node);
+        protectRoot(entry, node);
+        entry.store.delete(unwrap(node));
+    }
+    @Override public Node rename(Node node, Node parent, String name) throws IOException {
+        Mount entry = writableMount(node);
+        protectRoot(entry, node);
+        if (entry != writableMount(parent)) return null;
+        Node renamed = entry.store.rename(unwrap(node), unwrap(parent), name);
+        return renamed == null ? null : wrap(entry, renamed, false);
     }
 }
