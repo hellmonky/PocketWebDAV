@@ -1,0 +1,124 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">口袋 WebDAV</string>
+    <string name="notification_channel">文件共享服务</string>
+    <string name="notification_title">手机目录正在共享</string>
+    <string name="notification_starting">正在准备共享目录…</string>
+    <string name="notification_port">端口 %1$d</string>
+    <string name="stop_share">关闭共享</string>
+    <string name="start_share">开始共享</string>
+    <string name="toggle_starting">正在启动</string>
+    <string name="toggle_cancel">取消启动</string>
+    <string name="select_folder">添加共享目录</string>
+    <string name="copy_address">复制地址</string>
+    <string name="copy_configuration">复制配置</string>
+    <string name="hotspot_settings">热点设置</string>
+    <string name="refresh_addresses">刷新地址</string>
+    <string name="battery_settings">后台设置</string>
+    <string name="empty_folder">尚未选择文件夹</string>
+    <string name="notification_help">允许通知后，可随时在通知栏停止共享。</string>
+    <string name="device_information">IP 地址：%1$s\n客户端：%2$s\n已认证请求：%3$d\n活跃请求：%4$d\n最近访问：%5$s</string>
+
+    <string name="status_idle">"●  尚未共享"</string>
+    <string name="status_checking">"●  正在检查目录"</string>
+    <string name="status_starting">"●  正在启动共享"</string>
+    <string name="status_connected">"●  已连接 · %1$s"</string>
+    <string name="status_waiting">"●  共享中 · 等待连接"</string>
+    <plurals name="devices">
+        <item quantity="other">%d 台设备</item>
+    </plurals>
+
+    <string name="folders_title">共享目录</string>
+    <string name="account_title">用户认证</string>
+    <string name="label_username">用户名</string>
+    <string name="label_password">密码</string>
+    <string name="label_port">端口</string>
+    <string name="show_password">显示密码</string>
+    <string name="hide_password">隐藏密码</string>
+    <string name="remove_folder">移除 %1$s</string>
+    <string name="permission_read_write">允许写入 · 读写</string>
+    <string name="permission_read_only">允许写入 · 只读</string>
+
+    <string name="connection_title">连接信息</string>
+    <string name="connection_qr">连接二维码</string>
+    <string name="addresses_refreshed">地址已刷新</string>
+    <string name="network_title">热点与后台运行</string>
+    <string name="status_title">共享状态</string>
+    <string name="connected_devices">已连接设备</string>
+    <string name="connected_devices_count">已连接设备（%1$d）</string>
+    <string name="disabled_devices">已禁用设备</string>
+    <string name="no_connected_devices">暂无已连接设备</string>
+    <string name="detailed_logs">详细日志</string>
+    <string name="label_address">地址</string>
+    <string name="label_address_n">地址 %1$d</string>
+    <string name="label_interface">网卡</string>
+    <string name="label_interface_n">网卡 %1$d</string>
+    <string name="no_address">暂无地址</string>
+    <string name="choose_address">选择客户端可访问的地址</string>
+    <string name="qr_description">包含 WebDAV 地址与账号密码的连接二维码</string>
+    <string name="qr_failed">二维码生成失败，请复制连接配置</string>
+    <string name="close">关闭</string>
+    <string name="copied">已复制</string>
+    <string name="open_settings_manually">请手动打开手机系统设置</string>
+    <string name="need_network">请先开启热点或连接 Wi-Fi</string>
+    <string name="picker_unavailable">系统文件选择器不可用，请检查手机的文件管理应用</string>
+    <string name="regrant_write">请重新选择此目录，授权读写权限</string>
+    <string name="pick_original_folder">请选择原共享目录</string>
+    <string name="folder_exists">此目录已添加</string>
+    <string name="keep_grant_failed">无法保留目录权限，请重新选择</string>
+    <string name="error_unreadable_folder">无法读取此目录，请重新选择</string>
+    <string name="error_background_denied">系统暂时不允许后台共享，请保持应用打开后重试</string>
+    <string name="clipboard_address">WebDAV 地址</string>
+    <string name="clipboard_configuration">WebDAV 连接配置</string>
+    <string name="copied_configuration">类型：WebDAV\n协议：HTTP\n地址：%1$s\n路径：/\n用户名：%2$s\n密码：%3$s</string>
+
+    <string name="back_to_sharing">返回共享页面</string>
+    <string name="device_disabled_state">已禁用</string>
+    <string name="device_connected_state">已连接</string>
+    <plurals name="clients">
+        <item quantity="other">%d 个客户端</item>
+    </plurals>
+    <string name="open_device">查看设备 %1$s，%2$s</string>
+    <string name="table_item">项目</string>
+    <string name="table_amount">累计 / 数量</string>
+    <string name="table_rate">当前速率</string>
+    <string name="traffic_all">总流量</string>
+    <string name="traffic_sent">已发送</string>
+    <string name="traffic_received">已接收</string>
+    <string name="stat_requests">请求数</string>
+    <string name="stat_active">传输中</string>
+    <string name="stat_folders">共享目录</string>
+    <string name="log_interrupted">" · 传输中断或客户端取消"</string>
+    <string name="no_logs">暂无日志</string>
+
+    <string name="device_title">设备详情</string>
+    <string name="device_traffic_title">该设备的流量</string>
+    <string name="device_ended">设备记录已结束，请返回重新选择</string>
+    <string name="device_disabled">"● 已禁用"</string>
+    <string name="sharing_stopped">共享已关闭</string>
+    <string name="device_connected">"● 已连接 · 已启用"</string>
+    <string name="device_disconnected">"○ 未连接 · 已启用"</string>
+    <string name="no_access_yet">尚无本轮访问</string>
+    <string name="seconds_ago">%1$d 秒前</string>
+    <string name="no_client_info">暂无信息</string>
+    <string name="enable_device">启用设备</string>
+    <string name="disable_device">禁用设备</string>
+
+    <plurals name="shared_folders">
+        <item quantity="other">%d 个目录</item>
+    </plurals>
+    <plurals name="writable_folders">
+        <item quantity="other">%d 个可写</item>
+    </plurals>
+    <string name="error_foreground_denied">无法启动后台共享，请保持应用在前台后重试</string>
+    <string name="error_listener_stopped">网络监听已停止，请重新开始共享</string>
+    <string name="error_resources_unavailable">后台运行资源不可用，请重新开始共享</string>
+    <string name="error_port_in_use">端口已被占用，请更换端口后重试</string>
+    <string name="error_grant_unavailable">共享目录授权不可用，请检查读写权限或重新选择目录</string>
+
+    <string name="error_config_unreadable">目录配置无法读取，请重新添加共享目录</string>
+    <string name="error_no_folders">请先添加共享目录</string>
+    <string name="error_port_range">端口应在 1024–65535 之间</string>
+    <string name="error_username">用户名请使用字母、数字、点、下划线或短横线（最多 64 位）</string>
+    <string name="error_password">密码请使用 8–128 位可见英文字符，不含空格</string>
+</resources>

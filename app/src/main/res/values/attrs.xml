@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Every view color is read from the activity theme, so light and dark share one layout. -->
+    <attr name="ink" format="color" />
+    <attr name="muted" format="color" />
+    <attr name="accent" format="color" />
+    <attr name="onAccent" format="color" />
+    <attr name="success" format="color" />
+    <attr name="danger" format="color" />
+    <attr name="card" format="color" />
+    <attr name="tint" format="color" />
+    <attr name="idle" format="color" />
+    <attr name="border" format="color" />
+    <attr name="divider" format="color" />
+    <attr name="underline" format="color" />
+</resources>

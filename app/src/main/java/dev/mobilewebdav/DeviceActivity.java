@@ -28,17 +28,17 @@ public final class DeviceActivity extends Activity {
         Ui ui = new Ui(this);
         LinearLayout root = ui.column();
         MainActivity.applyInsets(root);
-        root.addView(ui.subHeader("设备详情", this::finish));
+        root.addView(ui.subHeader(getString(R.string.device_title), this::finish));
         ScrollView scroll = new ScrollView(this);
         LinearLayout page = ui.column();
         page.setPadding(ui.dp(20), ui.dp(16), ui.dp(20), ui.dp(20));
         LinearLayout card = ui.card(page);
         ui.title(card, ip);
-        status = ui.text("", 17, Ui.INK); status.setId(R.id.device_status); card.addView(status);
-        information = ui.text("", 14, Ui.MUTED); information.setId(R.id.device_information);
+        status = ui.text("", 17, ui.ink); status.setId(R.id.device_status); card.addView(status);
+        information = ui.text("", 14, ui.muted); information.setId(R.id.device_information);
         information.setTextIsSelectable(true); card.addView(information);
         LinearLayout flows = ui.card(page);
-        ui.title(flows, "该设备的流量");
+        ui.title(flows, getString(R.string.device_traffic_title));
         statistics = ui.new TrafficTable(R.id.device_traffic, false); flows.addView(statistics);
         access = ui.button("", true); access.setId(R.id.device_access);
         access.setOnClickListener(v -> {
@@ -54,18 +54,19 @@ public final class DeviceActivity extends Activity {
     private void render() {
         ServerState.Device device = ServerState.device(ip);
         if (device == null) {
-            status.setText("设备记录已结束，请返回重新选择");
+            status.setText(R.string.device_ended);
             access.setEnabled(false); return;
         }
         long now = SystemClock.elapsedRealtime();
-        status.setText(device.disabled ? "● 已禁用" : !ServerState.running ? "共享已关闭"
-                : device.connected(now) ? "● 已连接 · 已启用" : "○ 未连接 · 已启用");
-        String last = device.last == 0 ? "尚无本轮访问" : Math.max(0, (now - device.last) / 1000) + " 秒前";
+        status.setText(device.disabled ? R.string.device_disabled : !ServerState.running ? R.string.sharing_stopped
+                : device.connected(now) ? R.string.device_connected : R.string.device_disconnected);
+        String last = device.last == 0 ? getString(R.string.no_access_yet)
+                : getString(R.string.seconds_ago, Math.max(0, (now - device.last) / 1000));
         information.setText(getString(R.string.device_information, device.ip,
-                device.agents.isEmpty() ? "暂无信息" : String.join("\n", device.agents),
+                device.agents.isEmpty() ? getString(R.string.no_client_info) : String.join("\n", device.agents),
                 device.requests, device.active, last));
         statistics.update(device.sent, device.received);
-        access.setEnabled(true); access.setText(device.disabled ? "启用设备" : "禁用设备");
+        access.setEnabled(true); access.setText(device.disabled ? R.string.enable_device : R.string.disable_device);
     }
     @Override protected void onResume() { super.onResume(); handler.post(tick); }
     @Override protected void onPause() { handler.removeCallbacks(tick); super.onPause(); }

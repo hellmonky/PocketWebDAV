@@ -37,7 +37,7 @@ final class ShareConfig {
                 JSONArray array = new JSONArray(p.getString("folders", "[]"));
                 for (int i = 0; i < array.length(); i++) folders.add(SharedFolder.fromJson(array.getJSONObject(i)));
             } catch (JSONException | RuntimeException e) {
-                ServerState.error = "目录配置无法读取，请重新添加共享目录";
+                ServerState.error = R.string.error_config_unreadable;
                 folders.clear();
             }
         } else {
@@ -57,11 +57,12 @@ final class ShareConfig {
                 .putString("folders", array.toString()).remove("tree").remove("folder")
                 .putString("username", username).putString("password", password).putInt("port", port).apply();
     }
-    String validationError() {
-        if (folders.isEmpty()) return "请先添加共享目录";
-        if (port < 1024 || port > 65535) return "端口应在 1024–65535 之间";
-        if (!username.matches("[A-Za-z0-9_.-]{1,64}")) return "用户名请使用字母、数字、点、下划线或短横线（最多 64 位）";
-        if (!password.matches("[\\x21-\\x7E]{8,128}")) return "密码请使用 8–128 位可见英文字符，不含空格";
-        return null;
+    /** Returns the message to show, or 0 when sharing may start. */
+    int validationError() {
+        if (folders.isEmpty()) return R.string.error_no_folders;
+        if (port < 1024 || port > 65535) return R.string.error_port_range;
+        if (!username.matches("[A-Za-z0-9_.-]{1,64}")) return R.string.error_username;
+        if (!password.matches("[\\x21-\\x7E]{8,128}")) return R.string.error_password;
+        return 0;
     }
 }

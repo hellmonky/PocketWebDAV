@@ -8,6 +8,39 @@
         <item name="android:windowBackground">#F3F6FA</item>
         <item name="android:statusBarColor">#FFFFFF</item>
         <item name="android:navigationBarColor">#F3F6FA</item>
+        <item name="ink">#16304D</item>
+        <item name="muted">#66758A</item>
+        <item name="accent">#1768D2</item>
+        <item name="onAccent">#FFFFFF</item>
+        <item name="success">#16744A</item>
+        <item name="danger">#B3261E</item>
+        <item name="card">#FFFFFF</item>
+        <item name="tint">#EDF4FE</item>
+        <item name="idle">#F0F2F5</item>
+        <item name="border">#E0E7F0</item>
+        <item name="divider">#E5EBF3</item>
+        <item name="underline">#8795A8</item>
     </style>
+    <style name="AppThemeDark" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#7BAFF4</item>
+        <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:windowBackground">#111418</item>
+        <item name="android:statusBarColor">#1B2026</item>
+        <item name="android:navigationBarColor">#111418</item>
+        <item name="ink">#E2E7EE</item>
+        <item name="muted">#9AA7B6</item>
+        <item name="accent">#7BAFF4</item>
+        <item name="onAccent">#0B2240</item>
+        <item name="success">#5CD6A7</item>
+        <item name="danger">#FFB4AB</item>
+        <item name="card">#1B2026</item>
+        <item name="tint">#1D3452</item>
+        <item name="idle">#262C33</item>
+        <item name="border">#2F3640</item>
+        <item name="divider">#2C323A</item>
+        <item name="underline">#768598</item>
+    </style>
+    <!-- values-night re-parents AppTheme to AppThemeDark when the system uses dark mode. -->
     <style name="AppTheme" parent="AppThemeBase" />
 </resources>

@@ -14,7 +14,7 @@ public final class LogsActivity extends Activity {
     private TextView logs;
     private final Runnable tick = new Runnable() {
         @Override public void run() {
-            logs.setText(ServerState.logs());
+            logs.setText(ServerState.logs(LogsActivity.this));
             handler.postDelayed(this, 1000);
         }
     };
@@ -23,9 +23,9 @@ public final class LogsActivity extends Activity {
         Ui ui = new Ui(this);
         LinearLayout root = ui.column();
         MainActivity.applyInsets(root);
-        root.addView(ui.subHeader("详细日志", this::finish));
+        root.addView(ui.subHeader(getString(R.string.detailed_logs), this::finish));
         ScrollView scroll = new ScrollView(this);
-        logs = ui.text(ServerState.logs(), 13, Ui.INK);
+        logs = ui.text(ServerState.logs(this), 13, ui.ink);
         logs.setPadding(ui.dp(20), ui.dp(16), ui.dp(20), ui.dp(20));
         logs.setId(R.id.detailed_logs); logs.setTextIsSelectable(true);
         scroll.addView(logs);

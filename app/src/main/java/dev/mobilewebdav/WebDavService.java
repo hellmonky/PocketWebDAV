@@ -7,6 +7,7 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
+import android.content.res.Configuration;
 import android.net.nsd.NsdManager;
 import android.net.nsd.NsdServiceInfo;
 import android.net.wifi.WifiManager;
@@ -31,6 +32,7 @@ public final class WebDavService extends Service {
     private volatile boolean destroyed;
     private volatile WebDavServer pendingServer;
     private WebDavServer server;
+    private ShareConfig config;
     private PowerManager.WakeLock wakeLock;
     private WifiManager.MulticastLock multicastLock;
     private NsdManager nsd;
@@ -57,16 +59,16 @@ public final class WebDavService extends Service {
             return START_NOT_STICKY;
         }
         if (server != null || ServerState.starting) return START_NOT_STICKY;
-        ShareConfig config = ShareConfig.load(this);
-        String validation = config.validationError();
-        if (validation != null) { ServerState.error = validation; stopSelf(); return START_NOT_STICKY; }
+        config = ShareConfig.load(this);
+        int validation = config.validationError();
+        if (validation != 0) { ServerState.error = validation; stopSelf(); return START_NOT_STICKY; }
         try {
             if (Build.VERSION.SDK_INT >= 29) {
                 startForeground(NOTIFICATION_ID, notification(getString(R.string.notification_starting)),
                         ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
             } else startForeground(NOTIFICATION_ID, notification(getString(R.string.notification_starting)));
         } catch (RuntimeException e) {
-            ServerState.error = "无法启动后台共享，请保持应用在前台后重试";
+            ServerState.error = R.string.error_foreground_denied;
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -92,7 +94,7 @@ public final class WebDavService extends Service {
                         ServerState.record(client, method, path, status, interrupted);
                     }
                     @Override public void failed(String message) {
-                        main.post(() -> { ServerState.error = "网络监听已停止，请重新开始共享"; stopSelf(); });
+                        main.post(() -> { ServerState.error = R.string.error_listener_stopped; stopSelf(); });
                     }
                     @Override public void connected(String client, String agent) { ServerState.connected(client, agent); }
                     @Override public void transferred(String client, String agent, long sent, long received) {
@@ -115,19 +117,17 @@ public final class WebDavService extends Service {
                     try {
                         acquireLocks();
                         registerDiscovery(config.port);
-                        getSystemService(NotificationManager.class).notify(NOTIFICATION_ID,
-                                notification(config.folders.size() + " 个目录 · 端口 " + config.port
-                                        + " · " + config.folders.stream().filter(folder -> folder.writable).count() + " 个可写"));
+                        getSystemService(NotificationManager.class).notify(NOTIFICATION_ID, notification(summary()));
                     } catch (RuntimeException e) {
-                        ServerState.error = "后台运行资源不可用，请重新开始共享";
+                        ServerState.error = R.string.error_resources_unavailable;
                         stopSelf();
                     }
                 });
             } catch (Exception e) {
                 if (created != null) created.close();
                 pendingServer = null;
-                String error = e instanceof java.net.BindException ? "端口已被占用，请更换端口后重试"
-                        : "共享目录授权不可用，请检查读写权限或重新选择目录";
+                int error = e instanceof java.net.BindException ? R.string.error_port_in_use
+                        : R.string.error_grant_unavailable;
                 main.post(() -> {
                     if (destroyed) return;
                     ServerState.starting = false;
@@ -137,6 +137,19 @@ public final class WebDavService extends Service {
             }
         });
         return START_NOT_STICKY;
+    }
+
+    /** A running service is not restarted when the language changes, so its notification is re-posted. */
+    @Override public void onConfigurationChanged(Configuration configuration) {
+        super.onConfigurationChanged(configuration);
+        if (server != null) getSystemService(NotificationManager.class).notify(NOTIFICATION_ID, notification(summary()));
+    }
+
+    private String summary() {
+        int writable = (int) config.folders.stream().filter(folder -> folder.writable).count();
+        return getResources().getQuantityString(R.plurals.shared_folders, config.folders.size(), config.folders.size())
+                + " · " + getString(R.string.notification_port, config.port)
+                + " · " + getResources().getQuantityString(R.plurals.writable_folders, writable, writable);
     }
 
     private Notification notification(String content) {
@@ -167,12 +180,8 @@ public final class WebDavService extends Service {
     private void registerDiscovery(int port) {
         nsd = getSystemService(NsdManager.class);
         registration = new NsdManager.RegistrationListener() {
-            @Override public void onServiceRegistered(NsdServiceInfo info) {
-                if (!destroyed) ServerState.discovery = "已发布 " + info.getServiceName() + "（自动发现取决于客户端和网络）";
-            }
-            @Override public void onRegistrationFailed(NsdServiceInfo info, int errorCode) {
-                if (!destroyed) ServerState.discovery = "自动发现不可用，请在客户端填写上方地址";
-            }
+            @Override public void onServiceRegistered(NsdServiceInfo info) {}
+            @Override public void onRegistrationFailed(NsdServiceInfo info, int errorCode) {}
             @Override public void onServiceUnregistered(NsdServiceInfo info) {}
             @Override public void onUnregistrationFailed(NsdServiceInfo info, int errorCode) {}
         };
@@ -182,10 +191,7 @@ public final class WebDavService extends Service {
         info.setPort(port);
         info.setAttribute("path", "/");
         try { nsd.registerService(info, NsdManager.PROTOCOL_DNS_SD, registration); }
-        catch (RuntimeException e) {
-            registration = null;
-            ServerState.discovery = "自动发现不可用，请在客户端填写上方地址";
-        }
+        catch (RuntimeException e) { registration = null; }
     }
 
     @Override public void onDestroy() {
@@ -204,7 +210,6 @@ public final class WebDavService extends Service {
         ServerState.running = false;
         ServerState.starting = false;
         ServerState.stopped();
-        ServerState.discovery = "服务未启动";
         stopForeground(STOP_FOREGROUND_REMOVE);
         super.onDestroy();
     }

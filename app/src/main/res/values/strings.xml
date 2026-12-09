@@ -1,18 +1,128 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">口袋 WebDAV</string>
-    <string name="notification_channel">文件共享服务</string>
-    <string name="notification_title">手机目录正在共享</string>
-    <string name="notification_starting">正在准备共享目录…</string>
-    <string name="stop_share">关闭共享</string>
-    <string name="start_share">开始共享</string>
-    <string name="select_folder">添加共享目录</string>
-    <string name="copy_address">复制地址</string>
-    <string name="copy_configuration">复制配置</string>
-    <string name="hotspot_settings">热点设置</string>
-    <string name="refresh_addresses">刷新地址</string>
-    <string name="battery_settings">后台设置</string>
-    <string name="empty_folder">尚未选择文件夹</string>
-    <string name="notification_help">允许通知后，可随时在通知栏停止共享。</string>
-    <string name="device_information">IP 地址：%1$s\n客户端：%2$s\n已认证请求：%3$d\n活跃请求：%4$d\n最近访问：%5$s</string>
+    <string name="app_name">Pocket WebDAV</string>
+    <string name="notification_channel">File sharing service</string>
+    <string name="notification_title">Phone folders are being shared</string>
+    <string name="notification_starting">Preparing shared folders…</string>
+    <string name="notification_port">port %1$d</string>
+    <string name="stop_share">Stop sharing</string>
+    <string name="start_share">Start sharing</string>
+    <string name="toggle_starting">Starting…</string>
+    <string name="toggle_cancel">Cancel start</string>
+    <string name="select_folder">Add folder</string>
+    <string name="copy_address">Copy address</string>
+    <string name="copy_configuration">Copy config</string>
+    <string name="hotspot_settings">Hotspot</string>
+    <string name="refresh_addresses">Refresh addresses</string>
+    <string name="battery_settings">Background</string>
+    <string name="empty_folder">No folder selected yet</string>
+    <string name="notification_help">Allow notifications to stop sharing from the notification bar at any time.</string>
+    <string name="device_information">IP address: %1$s\nClients: %2$s\nAuthenticated requests: %3$d\nActive requests: %4$d\nLast access: %5$s</string>
+
+    <string name="status_idle">"●  Not sharing"</string>
+    <string name="status_checking">"●  Checking folder"</string>
+    <string name="status_starting">"●  Starting sharing"</string>
+    <string name="status_connected">"●  Connected · %1$s"</string>
+    <string name="status_waiting">"●  Waiting for connections"</string>
+    <plurals name="devices">
+        <item quantity="one">%d device</item>
+        <item quantity="other">%d devices</item>
+    </plurals>
+
+    <string name="folders_title">Shared folders</string>
+    <string name="account_title">Sign-in details</string>
+    <string name="label_username">User</string>
+    <string name="label_password">Password</string>
+    <string name="label_port">Port</string>
+    <string name="show_password">Show password</string>
+    <string name="hide_password">Hide password</string>
+    <string name="remove_folder">Remove %1$s</string>
+    <string name="permission_read_write">Write access · Read and write</string>
+    <string name="permission_read_only">Write access · Read only</string>
+
+    <string name="connection_title">Connection</string>
+    <string name="connection_qr">Connection QR code</string>
+    <string name="addresses_refreshed">Addresses refreshed</string>
+    <string name="network_title">Hotspot and background</string>
+    <string name="status_title">Sharing status</string>
+    <string name="connected_devices">Connected devices</string>
+    <string name="connected_devices_count">Connected devices (%1$d)</string>
+    <string name="disabled_devices">Disabled devices</string>
+    <string name="no_connected_devices">No connected devices</string>
+    <string name="detailed_logs">Detailed logs</string>
+    <string name="label_address">Address</string>
+    <string name="label_address_n">Address %1$d</string>
+    <string name="label_interface">Interface</string>
+    <string name="label_interface_n">Interface %1$d</string>
+    <string name="no_address">No address</string>
+    <string name="choose_address">Choose the address clients can reach</string>
+    <string name="qr_description">QR code with the WebDAV address, username and password</string>
+    <string name="qr_failed">Could not generate the QR code. Copy the configuration instead.</string>
+    <string name="close">Close</string>
+    <string name="copied">Copied</string>
+    <string name="open_settings_manually">Open the phone settings manually</string>
+    <string name="need_network">Turn on the hotspot or connect to Wi-Fi first</string>
+    <string name="picker_unavailable">The system file picker is unavailable. Check the file manager app.</string>
+    <string name="regrant_write">Select this folder again to grant write access</string>
+    <string name="pick_original_folder">Select the original shared folder</string>
+    <string name="folder_exists">This folder is already added</string>
+    <string name="keep_grant_failed">Could not keep folder access. Select the folder again.</string>
+    <string name="error_unreadable_folder">Could not read this folder. Select it again.</string>
+    <string name="error_background_denied">The system is not allowing background sharing. Keep the app open and try again.</string>
+    <string name="clipboard_address">WebDAV address</string>
+    <string name="clipboard_configuration">WebDAV configuration</string>
+    <string name="copied_configuration">Type: WebDAV\nProtocol: HTTP\nAddress: %1$s\nPath: /\nUsername: %2$s\nPassword: %3$s</string>
+
+    <string name="back_to_sharing">Back to sharing page</string>
+    <string name="device_disabled_state">Disabled</string>
+    <string name="device_connected_state">Connected</string>
+    <plurals name="clients">
+        <item quantity="one">%d client</item>
+        <item quantity="other">%d clients</item>
+    </plurals>
+    <string name="open_device">Open device %1$s, %2$s</string>
+    <string name="table_item">Item</string>
+    <string name="table_amount">Total / count</string>
+    <string name="table_rate">Current rate</string>
+    <string name="traffic_all">All traffic</string>
+    <string name="traffic_sent">Sent</string>
+    <string name="traffic_received">Received</string>
+    <string name="stat_requests">Requests</string>
+    <string name="stat_active">Active</string>
+    <string name="stat_folders">Folders</string>
+    <string name="log_interrupted">" · Transfer interrupted or cancelled by the client"</string>
+    <string name="no_logs">No logs yet</string>
+
+    <string name="device_title">Device details</string>
+    <string name="device_traffic_title">Traffic of this device</string>
+    <string name="device_ended">This device is no longer recorded. Go back and select it again.</string>
+    <string name="device_disabled">"● Disabled"</string>
+    <string name="sharing_stopped">Sharing stopped</string>
+    <string name="device_connected">"● Connected · Enabled"</string>
+    <string name="device_disconnected">"○ Not connected · Enabled"</string>
+    <string name="no_access_yet">No access in this session</string>
+    <string name="seconds_ago">%1$d s ago</string>
+    <string name="no_client_info">No information</string>
+    <string name="enable_device">Enable device</string>
+    <string name="disable_device">Disable device</string>
+
+    <plurals name="shared_folders">
+        <item quantity="one">%d folder</item>
+        <item quantity="other">%d folders</item>
+    </plurals>
+    <plurals name="writable_folders">
+        <item quantity="one">%d writable</item>
+        <item quantity="other">%d writable</item>
+    </plurals>
+    <string name="error_foreground_denied">Could not start background sharing. Keep the app in the foreground and try again.</string>
+    <string name="error_listener_stopped">Network listening stopped. Start sharing again.</string>
+    <string name="error_resources_unavailable">Background resources are unavailable. Start sharing again.</string>
+    <string name="error_port_in_use">The port is already in use. Change the port and try again.</string>
+    <string name="error_grant_unavailable">Folder access is unavailable. Check the permissions or select the folder again.</string>
+
+    <string name="error_config_unreadable">The folder configuration could not be read. Add the shared folders again.</string>
+    <string name="error_no_folders">Add a shared folder first.</string>
+    <string name="error_port_range">The port must be between 1024 and 65535.</string>
+    <string name="error_username">Use letters, digits, dots, underscores or hyphens for the username, up to 64 characters.</string>
+    <string name="error_password">Use 8–128 visible ASCII characters for the password, without spaces.</string>
 </resources>

@@ -12,11 +12,13 @@ import android.content.Intent;
 import android.os.ParcelFileDescriptor;
 import android.os.CancellationSignal;
 import android.provider.DocumentsProvider;
+import android.util.TypedValue;
 import android.widget.Switch;
 import android.widget.EditText;
 import android.view.View;
 import android.widget.TextView;
 import android.graphics.Bitmap;
+import android.graphics.Color;
 import com.google.zxing.BinaryBitmap;
 import com.google.zxing.RGBLuminanceSource;
 import com.google.zxing.common.HybridBinarizer;
@@ -39,6 +41,7 @@ import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.android.controller.ActivityController;
+import org.robolectric.android.controller.ServiceController;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowContentResolver;
 import static org.junit.Assert.*;
@@ -81,7 +84,7 @@ public class AndroidAppTest {
         assertEquals("webdav", first.username);
         assertEquals(8080, first.port);
         ShareConfig configured = config(tree, "Movies", "viewer", "pass12345", 8088);
-        assertNull(configured.validationError());
+        assertEquals(0, config(tree, "Movies", "viewer", "pass12345", 8080).validationError());
         configured.save(context);
         ShareConfig restored = ShareConfig.load(context);
         assertEquals(tree, restored.folders.get(0).tree);
@@ -92,12 +95,13 @@ public class AndroidAppTest {
     }
 
     @Test public void invalidFolderPortAndCredentialsAreRejectedBeforeServiceStart() {
-        assertNotNull(config(null, "", "viewer", "pass12345", 8080).validationError());
-        assertNotNull(config(tree, "Movies", "viewer", "pass12345", 80).validationError());
-        assertNotNull(config(tree, "Movies", "viewer", "pass12345", 65536).validationError());
-        assertNotNull(config(tree, "Movies", "user:bad", "pass12345", 8080).validationError());
-        assertNotNull(config(tree, "Movies", "viewer", "short", 8080).validationError());
-        assertNotNull(config(tree, "Movies", "viewer", "with space", 8080).validationError());
+        assertNotEquals(0, config(null, "", "viewer", "pass12345", 8080).validationError());
+        assertNotEquals(0, config(tree, "Movies", "viewer", "pass12345", 80).validationError());
+        assertNotEquals(0, config(tree, "Movies", "viewer", "pass12345", 65536).validationError());
+        assertNotEquals(0, config(tree, "Movies", "user:bad", "pass12345", 8080).validationError());
+        assertNotEquals(0, config(tree, "Movies", "viewer", "short", 8080).validationError());
+        assertNotEquals(0, config(tree, "Movies", "viewer", "with space", 8080).validationError());
+        assertEquals(R.string.error_port_range, config(tree, "Movies", "viewer", "pass12345", 80).validationError());
     }
 
     @Test public void safMapsNullMetadataAndResolvesOnlyActualChildren() throws Exception {
@@ -180,7 +184,8 @@ public class AndroidAppTest {
         assertFalse(((Switch) activity.findViewById(R.id.folder_writable)).isChecked());
         ((Switch) activity.findViewById(R.id.folder_writable)).setChecked(true);
         assertTrue(ShareConfig.load(context).folders.get(0).writable);
-        assertTrue(((Switch) activity.findViewById(R.id.folder_writable)).getText().toString().contains("读写"));
+        assertEquals(context.getString(R.string.permission_read_write),
+                ((Switch) activity.findViewById(R.id.folder_writable)).getText().toString());
         ((Switch) activity.findViewById(R.id.folder_writable)).setChecked(false);
         assertFalse(ShareConfig.load(context).folders.get(0).writable);
         ServerState.running = true;
@@ -273,7 +278,9 @@ public class AndroidAppTest {
         org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(Duration.ofSeconds(1));
         assertEquals(View.GONE, activity.findViewById(R.id.setup_page).getVisibility());
         assertEquals(View.VISIBLE, activity.findViewById(R.id.sharing_page).getVisibility());
-        assertTrue(((TextView) status).getText().toString().contains("已连接"));
+        assertEquals(context.getString(R.string.status_connected,
+                context.getResources().getQuantityString(R.plurals.devices, 1, 1)),
+                ((TextView) status).getText().toString());
         android.widget.LinearLayout devices = activity.findViewById(R.id.devices);
         assertEquals("192.168.1.2", ((Ui.DeviceCard) devices.getChildAt(0)).address.getText().toString());
         assertNull(activity.findViewById(R.id.detailed_logs));
@@ -347,12 +354,70 @@ public class AndroidAppTest {
         View toggle = controller.get().findViewById(R.id.share_toggle);
         for (android.view.ViewParent parent = toggle.getParent(); parent != null; parent = parent.getParent())
             assertFalse(parent instanceof android.widget.ScrollView);
-        assertEquals("开始共享", ((TextView) toggle).getText().toString());
+        assertEquals("Start sharing", ((TextView) toggle).getText().toString());
         ServerState.running = true;
         org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(Duration.ofSeconds(1));
-        assertEquals("关闭共享", ((TextView) toggle).getText().toString());
+        assertEquals("Stop sharing", ((TextView) toggle).getText().toString());
         assertSame(toggle, controller.get().findViewById(R.id.share_toggle));
         controller.pause().stop().destroy();
+    }
+    @Test @Config(qualifiers = "zh-rCN")
+    public void interfaceLanguageFollowsTheSystemLocale() {
+        config(tree, "Movies", "viewer", "pass12345", 8080).save(context);
+        ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity activity = controller.get();
+        assertEquals("口袋 WebDAV", ((TextView) activity.findViewById(R.id.brand_title)).getText().toString());
+        assertEquals("开始共享", ((TextView) activity.findViewById(R.id.share_toggle)).getText().toString());
+        ServerState.running = true;
+        ServerState.connected("192.168.1.2", "Test Player");
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(Duration.ofSeconds(1));
+        assertEquals("关闭共享", ((TextView) activity.findViewById(R.id.share_toggle)).getText().toString());
+        assertEquals("●  已连接 · 1 台设备", ((TextView) activity.findViewById(R.id.pinned_status)).getText().toString());
+        controller.pause().stop().destroy();
+    }
+    @Test
+    public void lightSystemModeUsesTheLightPalette() {
+        ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class).setup();
+        assertEquals(Color.WHITE, themed(controller.get(), R.attr.card));
+        assertEquals(themed(controller.get(), R.attr.ink), ((TextView) controller.get().findViewById(R.id.brand_title)).getCurrentTextColor());
+        controller.pause().stop().destroy();
+    }
+    @Test @Config(qualifiers = "night")
+    public void darkSystemModeUsesTheDarkPalette() {
+        ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class).setup();
+        assertNotEquals(Color.WHITE, themed(controller.get(), R.attr.card));
+        assertEquals(themed(controller.get(), R.attr.ink), ((TextView) controller.get().findViewById(R.id.brand_title)).getCurrentTextColor());
+        controller.pause().stop().destroy();
+    }
+    @Test public void runningNotificationFollowsTheLanguageOfTheSystem() throws Exception {
+        int port;
+        try (java.net.ServerSocket probe = new java.net.ServerSocket(0)) { port = probe.getLocalPort(); }
+        config(tree, "Movies", "viewer", "pass12345", port).save(context);
+        ServiceController<WebDavService> controller = Robolectric.buildService(WebDavService.class,
+                new Intent(context, WebDavService.class).setAction(WebDavService.ACTION_START)).create().startCommand(0, 0);
+        try {
+            for (int i = 0; i < 200 && !ServerState.running; i++) {
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+                Thread.sleep(10);
+            }
+            assertTrue(ServerState.running);
+            assertEquals("1 folder · port " + port + " · 0 writable", notificationText());
+            RuntimeEnvironment.setQualifiers("zh-rCN");
+            // The system delivers a configuration change to a running service.
+            controller.get().onConfigurationChanged(RuntimeEnvironment.getApplication().getResources().getConfiguration());
+            assertEquals("1 个目录 · 端口 " + port + " · 0 个可写", notificationText());
+        } finally { controller.destroy(); }
+    }
+    private static String notificationText() {
+        android.app.NotificationManager manager = RuntimeEnvironment.getApplication()
+                .getSystemService(android.app.NotificationManager.class);
+        return org.robolectric.Shadows.shadowOf(manager).getNotification(1)
+                .extras.getCharSequence(android.app.Notification.EXTRA_TEXT).toString();
+    }
+    private static int themed(android.app.Activity activity, int attribute) {
+        TypedValue value = new TypedValue();
+        activity.getTheme().resolveAttribute(attribute, value, true);
+        return value.data;
     }
     @Test public void compactLayoutAlignsHeaderAndConnectionColumnsAndPreservesLongValues() {
         String user = "viewer.abcdefghijklmnopqrstuvwxyz.abcdefghijklmnop";

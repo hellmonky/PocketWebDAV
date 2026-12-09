@@ -19,9 +19,10 @@ import java.util.Set;
 /** Process-local telemetry; persistent device access rules contain only IPs. */
 final class ServerState {
     static volatile boolean starting, running;
-    static volatile String error = "", discovery = "服务未启动";
+    /** Message resource shown in the header; 0 while there is nothing to report. */
+    static volatile int error;
     static volatile WebDavServer server;
-    private static final ArrayDeque<String> events = new ArrayDeque<>();
+    private static final ArrayDeque<Event> events = new ArrayDeque<>();
     private static final Map<String, Device> devices = new LinkedHashMap<>();
     private static final Set<String> disabled = new HashSet<>();
     private static long totalSent, totalReceived;
@@ -78,7 +79,7 @@ final class ServerState {
     }
     static synchronized void reset() {
         events.clear(); devices.clear(); disabled.clear(); totalSent = totalReceived = 0;
-        error = ""; discovery = "正在发布服务…";
+        error = 0;
     }
     static synchronized Device device(String ip) {
         Device device = devices.get(ip);
@@ -126,11 +127,23 @@ final class ServerState {
         String time = new SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(new Date());
         String safePath = path.replaceAll("[\\p{Cntrl}]", "");
         if (safePath.length() > 160) safePath = safePath.substring(0, 160) + "…";
-        events.addFirst(time + "  " + status + "  " + method + " " + safePath
-                + "\n" + client + (interrupted ? " · 传输中断或客户端取消" : ""));
+        events.addFirst(new Event(time + "  " + status + "  " + method + " " + safePath + "\n" + client, interrupted));
         while (events.size() > 200) events.removeLast();
     }
-    static synchronized String logs() {
-        return events.isEmpty() ? "暂无日志" : String.join("\n\n", events);
+    private static final class Event {
+        final String entry;
+        final boolean interrupted;
+        Event(String entry, boolean interrupted) { this.entry = entry; this.interrupted = interrupted; }
+    }
+    /** Resolves the stored entries in the viewer's language. */
+    static synchronized String logs(Context context) {
+        if (events.isEmpty()) return context.getString(R.string.no_logs);
+        StringBuilder text = new StringBuilder();
+        for (Event event : events) {
+            if (text.length() > 0) text.append("\n\n");
+            text.append(event.entry);
+            if (event.interrupted) text.append(context.getString(R.string.log_interrupted));
+        }
+        return text.toString();
     }
 }
