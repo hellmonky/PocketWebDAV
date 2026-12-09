@@ -127,6 +127,7 @@ jobs:
         run: |
           tag="$RELEASE_TAG"
           apk="pocket-webdav-${APP_VERSION}-universal.apk"
+          notes=".github/release-notes/$tag.md"
           cat > release-notes.md <<EOF
           Pocket WebDAV $tag
 
@@ -134,8 +135,12 @@ jobs:
           - Signing: $SIGNING_MODE
           - Asset: $apk
 
-          This release contains a single universal APK for all supported Android devices.
           EOF
+          if [ -f "$notes" ]; then
+            cat "$notes" >> release-notes.md
+          else
+            echo "See the commit history for the changes in this release." >> release-notes.md
+          fi
           if [ "$SIGNING_MODE" = "debug" ]; then
             cat >> release-notes.md <<'EOF'
 
