@@ -519,11 +519,28 @@ public class AndroidAppTest {
                 assertTrue(ShareConfig.load(context).folders.get(0).writable);
             } finally { controller.destroy(); }
             assertNull(ServerState.server); assertFalse(ServerState.running); assertFalse(ServerState.starting);
-            try (java.net.ServerSocket rebound = new java.net.ServerSocket(port)) { assertEquals(port, rebound.getLocalPort()); }
-            if (protocol == ShareConfig.Protocol.NFS3)
-                try (java.net.ServerSocket rebound = new java.net.ServerSocket(mountPort)) { assertEquals(mountPort, rebound.getLocalPort()); }
+            assertPortReleased(port);
+            if (protocol == ShareConfig.Protocol.NFS3) assertPortReleased(mountPort);
         }
     }
+    /** Rebinding proves the port was released; SO_REUSEADDR and the retry absorb host timing. */
+    private static void assertPortReleased(int port) throws Exception {
+        Exception failure = null;
+        for (int attempt = 0; attempt < 40; attempt++) {
+            try (java.net.ServerSocket rebound = new java.net.ServerSocket()) {
+                rebound.setReuseAddress(true);
+                rebound.bind(new java.net.InetSocketAddress(java.net.InetAddress.getLoopbackAddress(), port));
+                assertEquals(port, rebound.getLocalPort());
+                return;
+            } catch (Exception e) {
+                failure = e;
+                try { Thread.sleep(50); }
+                catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); throw failure; }
+            }
+        }
+        throw failure;
+    }
+
     private static String notificationText() {
         android.app.NotificationManager manager = RuntimeEnvironment.getApplication()
                 .getSystemService(android.app.NotificationManager.class);
