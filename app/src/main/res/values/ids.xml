@@ -12,6 +12,10 @@
     <item name="username" type="id" />
     <item name="password" type="id" />
     <item name="port" type="id" />
+    <item name="protocol" type="id" />
+    <item name="protocol_note" type="id" />
+    <item name="mount_port" type="id" />
+    <item name="mount_port_underline" type="id" />
     <item name="username_underline" type="id" />
     <item name="password_underline" type="id" />
     <item name="port_underline" type="id" />

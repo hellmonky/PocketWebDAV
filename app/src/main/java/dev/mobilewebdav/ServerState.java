@@ -2,7 +2,7 @@ package dev.mobilewebdav;
 
 import android.content.Context;
 import android.os.SystemClock;
-import dev.mobilewebdav.core.WebDavServer;
+import dev.mobilewebdav.core.ShareServer;
 import java.text.SimpleDateFormat;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -21,7 +21,7 @@ final class ServerState {
     static volatile boolean starting, running;
     /** Message resource shown in the header; 0 while there is nothing to report. */
     static volatile int error;
-    static volatile WebDavServer server;
+    static volatile ShareServer server;
     private static final ArrayDeque<Event> events = new ArrayDeque<>();
     private static final Map<String, Device> devices = new LinkedHashMap<>();
     private static final Set<String> disabled = new HashSet<>();
@@ -67,7 +67,7 @@ final class ServerState {
     static void setDeviceEnabled(Context context, String ip, boolean enabled) {
         // Never hold the telemetry monitor while calling the transport: transport
         // admission calls telemetry under its own lock.
-        WebDavServer current = server;
+        ShareServer current = server;
         if (current != null) current.setClientEnabled(ip, enabled);
         Set<String> saved;
         synchronized (ServerState.class) {
@@ -127,7 +127,8 @@ final class ServerState {
         String time = new SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(new Date());
         String safePath = path.replaceAll("[\\p{Cntrl}]", "");
         if (safePath.length() > 160) safePath = safePath.substring(0, 160) + "…";
-        events.addFirst(new Event(time + "  " + status + "  " + method + " " + safePath + "\n" + client, interrupted));
+        String result = status < 0 ? String.format(Locale.ROOT, "0x%08X", status) : Integer.toString(status);
+        events.addFirst(new Event(time + "  " + result + "  " + method + " " + safePath + "\n" + client, interrupted));
         while (events.size() > 200) events.removeLast();
     }
     private static final class Event {

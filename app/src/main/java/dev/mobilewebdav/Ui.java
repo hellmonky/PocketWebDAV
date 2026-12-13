@@ -165,7 +165,8 @@ final class Ui {
         input.addView(controls);
         View rule = new View(context);
         rule.setId(field.getId() == R.id.password ? R.id.password_underline
-                : field.getId() == R.id.username ? R.id.username_underline : R.id.port_underline);
+                : field.getId() == R.id.username ? R.id.username_underline
+                : field.getId() == R.id.mount_port ? R.id.mount_port_underline : R.id.port_underline);
         rule.setBackgroundColor(underline);
         input.addView(rule, new LinearLayout.LayoutParams(-1, dp(1)));
         field.setOnFocusChangeListener((v, focused) -> rule.setBackgroundColor(focused ? accent : underline));

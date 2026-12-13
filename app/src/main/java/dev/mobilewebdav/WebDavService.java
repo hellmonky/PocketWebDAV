@@ -18,6 +18,10 @@ import android.os.Looper;
 import android.os.PowerManager;
 import dev.mobilewebdav.core.WebDavServer;
 import dev.mobilewebdav.core.MultiShareStore;
+import dev.mobilewebdav.core.ShareServer;
+import dev.mobilewebdav.core.NfsServer;
+import dev.mobilewebdav.core.SmbServer;
+import dev.mobilewebdav.core.ResourceStore;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
@@ -30,8 +34,8 @@ public final class WebDavService extends Service {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService setup = Executors.newSingleThreadExecutor();
     private volatile boolean destroyed;
-    private volatile WebDavServer pendingServer;
-    private WebDavServer server;
+    private volatile ShareServer pendingServer;
+    private ShareServer server;
     private ShareConfig config;
     private PowerManager.WakeLock wakeLock;
     private WifiManager.MulticastLock multicastLock;
@@ -76,25 +80,29 @@ public final class WebDavService extends Service {
         ServerState.restoreAccess(this);
         ServerState.starting = true;
         setup.execute(() -> {
-            WebDavServer created = null;
+            ShareServer created = null;
             try {
                 List<MultiShareStore.Mount> mounts = new ArrayList<>();
                 for (SharedFolder folder : config.folders) {
                     SafResourceStore store = new SafResourceStore(getContentResolver(), folder.tree);
                     store.root(); // Verify every retained grant before exposing a port.
-                    if (folder.writable && !SafResourceStore.hasWritePermission(getContentResolver(), folder.tree))
+                    boolean writable = config.protocol == ShareConfig.Protocol.WEBDAV && folder.writable;
+                    if (writable && !SafResourceStore.hasWritePermission(getContentResolver(), folder.tree))
                         throw new SecurityException("Directory write grant unavailable");
-                    mounts.add(new MultiShareStore.Mount(folder.id, folder.mountName, store, folder.writable));
+                    mounts.add(new MultiShareStore.Mount(folder.id, folder.mountName, store, writable));
                 }
                 MultiShareStore store = new MultiShareStore(mounts);
                 if (destroyed) return;
-                created = new WebDavServer(store, config.username, config.password, new WebDavServer.Listener() {
+                created = createServer(config, store, new ShareServer.Listener() {
                     @Override public void completed(String client, String method, String path, int status,
                                                     long bytes, boolean interrupted) {
                         ServerState.record(client, method, path, status, interrupted);
                     }
                     @Override public void failed(String message) {
-                        main.post(() -> { ServerState.error = R.string.error_listener_stopped; stopSelf(); });
+                        main.post(() -> {
+                            if (destroyed) return;
+                            ServerState.error = R.string.error_listener_stopped; stopSelf();
+                        });
                     }
                     @Override public void connected(String client, String agent) { ServerState.connected(client, agent); }
                     @Override public void transferred(String client, String agent, long sent, long received) {
@@ -106,7 +114,7 @@ public final class WebDavService extends Service {
                 pendingServer = created;
                 if (destroyed) { created.close(); return; }
                 created.start(null, config.port);
-                WebDavServer ready = created;
+                ShareServer ready = created;
                 main.post(() -> {
                     if (destroyed) { ready.close(); return; }
                     server = ready;
@@ -139,6 +147,14 @@ public final class WebDavService extends Service {
         return START_NOT_STICKY;
     }
 
+    static ShareServer createServer(ShareConfig config, ResourceStore store, ShareServer.Listener listener) throws java.io.IOException {
+        switch (config.protocol) {
+            case NFS3: return new NfsServer(store, config.mountPort, listener);
+            case SMB21: return new SmbServer(store, config.username, config.password, listener);
+            default: return new WebDavServer(store, config.username, config.password, listener);
+        }
+    }
+
     /** A running service is not restarted when the language changes, so its notification is re-posted. */
     @Override public void onConfigurationChanged(Configuration configuration) {
         super.onConfigurationChanged(configuration);
@@ -146,8 +162,10 @@ public final class WebDavService extends Service {
     }
 
     private String summary() {
-        int writable = (int) config.folders.stream().filter(folder -> folder.writable).count();
-        return getResources().getQuantityString(R.plurals.shared_folders, config.folders.size(), config.folders.size())
+        int writable = config.protocol == ShareConfig.Protocol.WEBDAV
+                ? (int) config.folders.stream().filter(folder -> folder.writable).count() : 0;
+        return config.protocol.label + " · "
+                + getResources().getQuantityString(R.plurals.shared_folders, config.folders.size(), config.folders.size())
                 + " · " + getString(R.string.notification_port, config.port)
                 + " · " + getResources().getQuantityString(R.plurals.writable_folders, writable, writable);
     }
@@ -186,10 +204,14 @@ public final class WebDavService extends Service {
             @Override public void onUnregistrationFailed(NsdServiceInfo info, int errorCode) {}
         };
         NsdServiceInfo info = new NsdServiceInfo();
-        info.setServiceName("Pocket WebDAV");
-        info.setServiceType("_webdav._tcp.");
+        info.setServiceName("Pocket " + config.protocol.label);
+        info.setServiceType(config.protocol.discoveryType);
         info.setPort(port);
         info.setAttribute("path", "/");
+        if (config.protocol == ShareConfig.Protocol.NFS3) {
+            info.setAttribute("mountport", Integer.toString(config.mountPort));
+            info.setAttribute("version", "3");
+        }
         try { nsd.registerService(info, NsdManager.PROTOCOL_DNS_SD, registration); }
         catch (RuntimeException e) { registration = null; }
     }
@@ -198,8 +220,9 @@ public final class WebDavService extends Service {
         destroyed = true;
         main.removeCallbacks(renewWakeLock);
         if (server != null) server.close();
-        WebDavServer pending = pendingServer;
+        ShareServer pending = pendingServer;
         if (pending != null) pending.close();
+        pendingServer = null;
         setup.shutdownNow();
         if (nsd != null && registration != null) {
             try { nsd.unregisterService(registration); } catch (RuntimeException ignored) {}

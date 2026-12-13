@@ -16,6 +16,11 @@ import android.os.Looper;
 import android.provider.DocumentsContract;
 import android.provider.Settings;
 import android.text.InputType;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.RelativeSizeSpan;
+import android.text.style.StyleSpan;
 import android.view.View;
 import android.view.WindowInsets;
 import android.widget.Button;
@@ -27,7 +32,10 @@ import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
-import dev.mobilewebdav.core.WebDavServer;
+import android.widget.Spinner;
+import android.widget.ArrayAdapter;
+import android.widget.AdapterView;
+import dev.mobilewebdav.core.ShareServer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
@@ -43,7 +51,11 @@ public final class MainActivity extends Activity {
     private ScrollView scroll;
     private TextView state, error, accountName, accountPassword, connectedTitle, disabledTitle;
     private Ui.TrafficTable statistics;
-    private EditText username, password, port;
+    private EditText username, password, port, mountPort;
+    private Spinner protocol;
+    private ShareConfig.Protocol selectedProtocol;
+    private TextView protocolNote, connectionNote;
+    private LinearLayout credentials;
     private Button toggle, select;
     private ImageButton revealPassword;
     private boolean showSharingPassword;
@@ -82,9 +94,16 @@ public final class MainActivity extends Activity {
         LinearLayout titleRow = ui.row();
         titleRow.setMinimumHeight(ui.dp(52));
         LinearLayout titleText = ui.column(); titleText.setId(R.id.header_text);
-        TextView brand = ui.text(getString(R.string.app_name), 22, ui.ink);
+        String appName = getString(R.string.app_name);
+        SpannableString title = new SpannableString(appName + " " + BuildConfig.VERSION_NAME);
+        title.setSpan(new StyleSpan(Typeface.BOLD), 0, appName.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        title.setSpan(new RelativeSizeSpan(12f / 22), appName.length() + 1, title.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        title.setSpan(new ForegroundColorSpan(ui.muted), appName.length() + 1, title.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        TextView brand = ui.text("", 22, ui.ink);
         brand.setId(R.id.brand_title);
-        brand.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        brand.setText(title);
+        brand.setMaxLines(1);
+        brand.setAutoSizeTextTypeUniformWithConfiguration(16, 22, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
         titleText.addView(brand);
         ui.gap(titleText, 5);
         state = ui.text(getString(R.string.status_idle), 13, ui.muted); state.setId(R.id.pinned_status);
@@ -117,6 +136,21 @@ public final class MainActivity extends Activity {
         render();
     }
     private void buildSetup() {
+        LinearLayout transport = ui.card(setupPage);
+        ui.title(transport, getString(R.string.protocol_title));
+        protocol = new Spinner(this, Spinner.MODE_DIALOG); protocol.setId(R.id.protocol);
+        protocol.setPrompt(getString(R.string.protocol_title));
+        String[] protocols = new String[ShareConfig.Protocol.values().length];
+        for (int i = 0; i < protocols.length; i++) protocols[i] = ShareConfig.Protocol.values()[i].label;
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, protocols);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        protocol.setAdapter(adapter); protocol.setMinimumHeight(ui.dp(48));
+        selectedProtocol = config.protocol;
+        protocol.setSelection(selectedProtocol.ordinal());
+        transport.addView(protocol, new LinearLayout.LayoutParams(-1, -2));
+        protocolNote = ui.text(getString(config.note()), 14, ui.muted); protocolNote.setId(R.id.protocol_note);
+        transport.addView(protocolNote);
+
         LinearLayout folders = ui.card(setupPage);
         ui.title(folders, getString(R.string.folders_title));
         folderList = ui.column(); folderList.setId(R.id.folder_list); folders.addView(folderList);
@@ -125,9 +159,10 @@ public final class MainActivity extends Activity {
         renderFolders();
 
         LinearLayout login = ui.card(setupPage);
-        ui.title(login, getString(R.string.account_title));
+        ui.title(login, getString(R.string.connection_title));
+        credentials = ui.column(); login.addView(credentials);
         username = ui.field(config.username, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS, R.id.username);
-        ui.formRow(login, getString(R.string.label_username), username);
+        ui.formRow(credentials, getString(R.string.label_username), username);
         password = ui.field(config.password, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD, R.id.password);
         ImageButton showPassword = ui.icon(R.drawable.ic_eye, getString(R.string.show_password));
         showPassword.setId(R.id.show_setup_password);
@@ -137,9 +172,32 @@ public final class MainActivity extends Activity {
             showPassword.setImageResource(visible ? R.drawable.ic_eye_off : R.drawable.ic_eye);
             showPassword.setContentDescription(getString(visible ? R.string.hide_password : R.string.show_password));
         });
-        ui.formRow(login, getString(R.string.label_password), password, showPassword);
+        ui.formRow(credentials, getString(R.string.label_password), password, showPassword);
         port = ui.field(Integer.toString(config.port), InputType.TYPE_CLASS_NUMBER, R.id.port);
         ui.formRow(login, getString(R.string.label_port), port);
+        mountPort = ui.field(Integer.toString(config.mountPort), InputType.TYPE_CLASS_NUMBER, R.id.mount_port);
+        ui.formRow(login, getString(R.string.label_mount_port), mountPort);
+        updateProtocolControls();
+        protocol.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                ShareConfig.Protocol next = ShareConfig.Protocol.values()[position];
+                if (selectedProtocol == next) return;
+                if (port.getText().toString().equals(Integer.toString(selectedProtocol.defaultPort)))
+                    port.setText(String.format(java.util.Locale.ROOT, "%d", next.defaultPort));
+                selectedProtocol = next;
+                config = formConfig(); config.save(MainActivity.this);
+                updateProtocolControls(); renderFolders();
+                if (connectionNote != null) { networkRows = ""; updateAccount(); updateAddresses(); }
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent) {}
+        });
+    }
+    private void updateProtocolControls() {
+        credentials.setVisibility(selectedProtocol == ShareConfig.Protocol.NFS3 ? View.GONE : View.VISIBLE);
+        ((View) mountPort.getParent().getParent().getParent())
+                .setVisibility(selectedProtocol == ShareConfig.Protocol.NFS3 ? View.VISIBLE : View.GONE);
+        protocolNote.setText(selectedProtocol == ShareConfig.Protocol.NFS3 ? R.string.nfs_note
+                : selectedProtocol == ShareConfig.Protocol.SMB21 ? R.string.smb_note : R.string.webdav_note);
     }
     private void renderFolders() {
         folderList.removeAllViews();
@@ -155,10 +213,13 @@ public final class MainActivity extends Activity {
             Switch permission = new Switch(this);
             permission.setId(R.id.folder_writable);
             permission.setTag(folder.id);
-            permission.setText(folder.writable ? R.string.permission_read_write : R.string.permission_read_only);
+            boolean dav = selectedProtocol == ShareConfig.Protocol.WEBDAV;
+            permission.setText(!dav ? R.string.protocol_read_only
+                    : folder.writable ? R.string.permission_read_write : R.string.permission_read_only);
             permission.setTextColor(ui.ink); permission.setTextSize(14);
             permission.setMinimumHeight(ui.dp(48));
-            permission.setChecked(folder.writable);
+            permission.setChecked(dav && folder.writable);
+            permission.setEnabled(dav);
             permission.setOnCheckedChangeListener((button, enabled) -> changePermission(folder, enabled));
             entry.addView(permission);
             folderList.addView(entry);
@@ -170,6 +231,8 @@ public final class MainActivity extends Activity {
         refresh.setId(R.id.refresh_addresses);
         refresh.setOnClickListener(v -> { updateAddresses(); toast(getString(R.string.addresses_refreshed)); });
         ui.heading(connection, getString(R.string.connection_title), refresh);
+        connectionNote = ui.text(getString(config.note()), 14, ui.muted);
+        connection.addView(connectionNote);
         addressList = ui.column(); connection.addView(addressList);
         accountName = ui.valueRow(connection, getString(R.string.label_username), config.username, R.id.connection_username);
         revealPassword = ui.icon(R.drawable.ic_eye, getString(R.string.show_password)); revealPassword.setId(R.id.show_password);
@@ -181,7 +244,7 @@ public final class MainActivity extends Activity {
         copyAddress.setOnClickListener(v -> chooseAddress(address -> copy(getString(R.string.clipboard_address), address)));
         Button copyConfig = ui.button(getString(R.string.copy_configuration), false);
         copyConfig.setOnClickListener(v -> chooseAddress(address -> copy(getString(R.string.clipboard_configuration),
-                getString(R.string.copied_configuration, address, config.username, config.password))));
+                config.connectionText(this, address))));
         ui.actions(connection, copyAddress, copyConfig);
         updateAddresses();
 
@@ -226,6 +289,7 @@ public final class MainActivity extends Activity {
         catch (RuntimeException e) { pendingWriteId = null; toast(getString(R.string.picker_unavailable)); }
     }
     private void changePermission(SharedFolder folder, boolean writable) {
+        if (selectedProtocol != ShareConfig.Protocol.WEBDAV) return;
         if (ServerState.running || ServerState.starting || pendingStart || selecting) { renderFolders(); return; }
         if (writable && !SafResourceStore.hasWritePermission(getContentResolver(), folder.tree)) {
             renderFolders();
@@ -240,7 +304,7 @@ public final class MainActivity extends Activity {
         List<SharedFolder> folders = new ArrayList<>();
         for (SharedFolder folder : config.folders)
             folders.add(folder.id.equals(id) ? folder.withWritable(writable) : folder);
-        config = new ShareConfig(folders, form.username, form.password, form.port);
+        config = form.withFolders(folders);
         config.save(this); ServerState.error = 0; renderFolders(); render();
     }
     @Override protected void onActivityResult(int request, int result, Intent data) {
@@ -276,7 +340,7 @@ public final class MainActivity extends Activity {
                     List<SharedFolder> folders = new ArrayList<>(config.folders);
                     folders.add(SharedFolder.create(this, tree, name, folders));
                     ShareConfig form = formConfig();
-                    config = new ShareConfig(folders, form.username, form.password, form.port);
+                    config = form.withFolders(folders);
                     config.save(this); ServerState.error = 0; renderFolders(); render();
                 });
             } catch (Exception e) {
@@ -291,7 +355,7 @@ public final class MainActivity extends Activity {
         if (ServerState.running || ServerState.starting || selecting) return;
         ShareConfig form = formConfig();
         List<SharedFolder> folders = new ArrayList<>(config.folders); folders.remove(folder);
-        config = new ShareConfig(folders, form.username, form.password, form.port); config.save(this);
+        config = form.withFolders(folders); config.save(this);
         try { getContentResolver().releasePersistableUriPermission(folder.tree,
                 SafResourceStore.hasWritePermission(getContentResolver(), folder.tree)
                         ? Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
@@ -300,9 +364,11 @@ public final class MainActivity extends Activity {
         renderFolders();
     }
     private ShareConfig formConfig() {
-        int value;
+        int value, mount;
         try { value = Integer.parseInt(port.getText().toString()); } catch (NumberFormatException e) { value = 0; }
-        return new ShareConfig(config.folders, username.getText().toString(), password.getText().toString(), value);
+        try { mount = Integer.parseInt(mountPort.getText().toString()); } catch (NumberFormatException e) { mount = 0; }
+        return new ShareConfig(config.folders, username.getText().toString(), password.getText().toString(),
+                value, selectedProtocol, mount);
     }
     private void beginShare() {
         config = formConfig();
@@ -355,9 +421,10 @@ public final class MainActivity extends Activity {
         toggle.setText(ServerState.starting ? getString(R.string.toggle_cancel) : pendingStart ? getString(R.string.toggle_starting)
                 : active ? getString(R.string.stop_share) : getString(R.string.start_share));
         username.setEnabled(!active && !pendingStart); password.setEnabled(!active && !pendingStart); port.setEnabled(!active && !pendingStart);
+        protocol.setEnabled(!active && !pendingStart && !selecting); mountPort.setEnabled(!active && !pendingStart);
         if (active) {
             updateAccount(); updateAddresses();
-            WebDavServer server = ServerState.server;
+            ShareServer server = ServerState.server;
             statistics.update(snapshot.sent, snapshot.received);
             statistics.counts(server == null ? 0 : server.requestCount(), snapshot.active, config.folders.size());
             renderDevices(snapshot);
@@ -366,7 +433,8 @@ public final class MainActivity extends Activity {
     private void setFolderControlsEnabled(android.view.ViewGroup group, boolean enabled) {
         for (int i = 0; i < group.getChildCount(); i++) {
             View child = group.getChildAt(i);
-            if (child instanceof Switch || child instanceof ImageButton) child.setEnabled(enabled);
+            if (child instanceof Switch) child.setEnabled(enabled && selectedProtocol == ShareConfig.Protocol.WEBDAV);
+            else if (child instanceof ImageButton) child.setEnabled(enabled);
             if (child instanceof android.view.ViewGroup) setFolderControlsEnabled((android.view.ViewGroup) child, enabled);
         }
     }
@@ -393,6 +461,10 @@ public final class MainActivity extends Activity {
         disabledDevices.setVisibility(disabledDevices.getChildCount() == 0 ? View.GONE : View.VISIBLE);
     }
     private void updateAccount() {
+        boolean nfs = config.protocol == ShareConfig.Protocol.NFS3;
+        ((View) accountName.getParent()).setVisibility(nfs ? View.GONE : View.VISIBLE);
+        ((View) accountPassword.getParent()).setVisibility(nfs ? View.GONE : View.VISIBLE);
+        connectionNote.setText(config.note());
         Ui.updateText(accountName, config.username);
         Ui.updateText(accountPassword, showSharingPassword ? config.password : "••••••••");
         revealPassword.setImageResource(showSharingPassword ? R.drawable.ic_eye_off : R.drawable.ic_eye);
@@ -400,7 +472,8 @@ public final class MainActivity extends Activity {
     }
     private void updateAddresses() {
         List<NetworkAddresses.Address> list = NetworkAddresses.local();
-        StringBuilder signature = new StringBuilder(Integer.toString(config.port));
+        StringBuilder signature = new StringBuilder(config.protocol.name()).append(config.port).append(config.mountPort);
+        for (SharedFolder folder : config.folders) signature.append('|').append(folder.mountName);
         for (NetworkAddresses.Address address : list) signature.append('|').append(address.ip).append('/').append(address.network);
         if (networkRows.equals(signature.toString())) return;
         networkRows = signature.toString(); addressList.removeAllViews();
@@ -410,20 +483,37 @@ public final class MainActivity extends Activity {
         } else for (int i = 0; i < list.size(); i++) {
             NetworkAddresses.Address address = list.get(i);
             ui.valueRow(addressList, i == 0 ? getString(R.string.label_address) : getString(R.string.label_address_n, i + 1),
-                    address.url(config.port), i == 0 ? R.id.addresses : View.generateViewId()).setTextColor(ui.accent);
+                    config.protocol == ShareConfig.Protocol.SMB21 ? "smb://" + address.ip + ":" + config.port + "/"
+                            : config.endpoint(address.ip, null), i == 0 ? R.id.addresses : View.generateViewId()).setTextColor(ui.accent);
             ui.valueRow(addressList, i == 0 ? getString(R.string.label_interface) : getString(R.string.label_interface_n, i + 1),
                     address.network, i == 0 ? R.id.network_name : View.generateViewId());
+            if (config.protocol == ShareConfig.Protocol.NFS3)
+                ui.valueRow(addressList, getString(R.string.label_mount_port), Integer.toString(config.mountPort), View.generateViewId());
+            if (config.protocol == ShareConfig.Protocol.SMB21)
+                for (SharedFolder folder : config.folders)
+                    ui.valueRow(addressList, folder.mountName, config.endpoint(address.ip, folder), View.generateViewId()).setTextColor(ui.accent);
         }
     }
     private interface AddressAction { void selected(String address); }
     private void chooseAddress(AddressAction action) {
         List<NetworkAddresses.Address> list = NetworkAddresses.local();
         if (list.isEmpty()) { toast(getString(R.string.need_network)); return; }
-        if (list.size() == 1) { action.selected(list.get(0).url(config.port)); return; }
-        String[] labels = new String[list.size()];
-        for (int i = 0; i < labels.length; i++) labels[i] = list.get(i).url(config.port) + " · " + list.get(i).network;
+        List<String> endpoints = new ArrayList<>(), choices = new ArrayList<>();
+        for (NetworkAddresses.Address address : list) {
+            if (config.protocol == ShareConfig.Protocol.SMB21) {
+                for (SharedFolder folder : config.folders) {
+                    String endpoint = config.endpoint(address.ip, folder);
+                    endpoints.add(endpoint); choices.add(endpoint + " · " + address.network);
+                }
+            } else {
+                String endpoint = config.endpoint(address.ip, null);
+                endpoints.add(endpoint); choices.add(endpoint + " · " + address.network);
+            }
+        }
+        if (endpoints.isEmpty()) { toast(getString(R.string.error_no_folders)); return; }
+        if (endpoints.size() == 1) { action.selected(endpoints.get(0)); return; }
         new AlertDialog.Builder(this).setTitle(R.string.choose_address)
-                .setItems(labels, (dialog, index) -> action.selected(list.get(index).url(config.port))).show();
+                .setItems(choices.toArray(new String[0]), (dialog, index) -> action.selected(endpoints.get(index))).show();
     }
     private void showQr() {
         chooseAddress(endpoint -> {
@@ -432,7 +522,8 @@ public final class MainActivity extends Activity {
             ImageView image = new ImageView(this); image.setId(R.id.qr_image);
             image.setContentDescription(getString(R.string.qr_description));
             image.setAdjustViewBounds(true);
-            String payload = ConnectionQr.payload(endpoint, config.username, config.password);
+            String payload = config.protocol == ShareConfig.Protocol.NFS3 ? config.connectionText(this, endpoint)
+                    : ConnectionQr.payload(endpoint, config.username, config.password);
             try { image.setImageBitmap(ConnectionQr.bitmap(payload, 768)); }
             catch (com.google.zxing.WriterException e) { toast(getString(R.string.qr_failed)); return; }
             content.addView(image, new LinearLayout.LayoutParams(-1, ui.dp(240)));

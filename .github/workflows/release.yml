@@ -55,21 +55,25 @@ jobs:
         env:
           DISPATCH_TAG: ${{ inputs.tag }}
         run: |
-          version="$(sed -n "s/.*versionName[[:space:]]*'\([^']*\)'.*/\1/p" app/build.gradle | head -n1)"
-          if [ -z "$version" ]; then
-            echo "::error::Could not read versionName from app/build.gradle"
-            exit 1
-          fi
           if [ "$GITHUB_EVENT_NAME" = "push" ]; then
             tag="$GITHUB_REF_NAME"
           else
             tag="$DISPATCH_TAG"
           fi
-          echo "APP_VERSION=$version" >> "$GITHUB_ENV"
-          echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
-          if [ -n "$tag" ] && [ "$tag" != "v$version" ]; then
-            echo "::warning::Release tag $tag does not match app versionName v$version"
+          version_args=()
+          if [ -n "$tag" ]; then
+            version_args+=("-PreleaseTag=$tag")
           fi
+          metadata="$(./gradlew --no-daemon --quiet --console=plain "${version_args[@]}" :app:printAppVersion)"
+          version="$(printf '%s\n' "$metadata" | sed -n 's/^APP_VERSION=//p')"
+          version_code="$(printf '%s\n' "$metadata" | sed -n 's/^APP_VERSION_CODE=//p')"
+          if [ -z "$version" ] || [ -z "$version_code" ]; then
+            echo "::error::Could not resolve the APK version from Gradle"
+            exit 1
+          fi
+          echo "APP_VERSION=$version" >> "$GITHUB_ENV"
+          echo "APP_VERSION_CODE=$version_code" >> "$GITHUB_ENV"
+          echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
 
       - name: Prepare release signing
         env:
@@ -89,7 +93,12 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: ./gradlew --no-daemon --stacktrace :app:deliverRelease
+        run: |
+          version_args=()
+          if [ -n "$RELEASE_TAG" ]; then
+            version_args+=("-PreleaseTag=$RELEASE_TAG")
+          fi
+          ./gradlew --no-daemon --stacktrace "${version_args[@]}" :app:deliverRelease
 
       - name: Verify checksums
         run: |
@@ -111,6 +120,7 @@ jobs:
             echo "## Pocket WebDAV ${RELEASE_TAG:-$APP_VERSION}"
             echo ""
             echo "- Version: \`$APP_VERSION\`"
+            echo "- Version code: \`$APP_VERSION_CODE\`"
             echo "- Signing: \`$SIGNING_MODE\`"
             echo ""
             echo "| APK | Size |"
@@ -132,6 +142,7 @@ jobs:
           Pocket WebDAV $tag
 
           - App version: $APP_VERSION
+          - Version code: $APP_VERSION_CODE
           - Signing: $SIGNING_MODE
           - Asset: $apk
 

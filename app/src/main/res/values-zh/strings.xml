@@ -29,7 +29,15 @@
     </plurals>
 
     <string name="folders_title">共享目录</string>
-    <string name="account_title">用户认证</string>
+    <string name="protocol_title">共享协议</string>
+    <string name="protocol_read_only">此协议仅支持读取</string>
+    <string name="label_mount_port">MOUNT 端口</string>
+    <string name="webdav_note">通过 HTTP 浏览和播放文件；各目录可单独开启写入。</string>
+    <string name="nfs_note">只读 NFSv3 / TCP，无密码。请在可信局域网使用，并在客户端指定 NFS 和 MOUNT 两个端口。导出路径为 / 或 /目录名；文件须支持随机读取。</string>
+    <string name="smb_note">只读 SMB2.1，使用 NTLMv2 账号认证及强制签名。请直接连接具体目录共享；暂不支持枚举共享列表。客户端须支持自定义端口（默认 1445）；文件须支持随机读取。</string>
+    <string name="error_mount_port">MOUNT 端口应在 1024–65535 之间，且不能与 NFS 端口相同</string>
+    <string name="copied_nfs_configuration">类型：NFSv3\n传输：TCP\n地址：%1$s\n导出路径：/\nNFS 端口：%2$d\nMOUNT 端口：%3$d\n认证：AUTH_SYS（无密码）\n只读：是\nLinux 挂载参数：vers=3,proto=tcp,mountproto=tcp,port=%2$d,mountport=%3$d,nolock,ro</string>
+    <string name="copied_smb_configuration">类型：SMB2.1\n地址：%1$s\n用户名：%2$s\n密码：%3$s\n认证：NTLMv2\n签名：必需\n只读：是\n请直接连接此共享，并使用支持自定义端口的客户端。</string>
     <string name="label_username">用户名</string>
     <string name="label_password">密码</string>
     <string name="label_port">端口</string>
@@ -55,7 +63,7 @@
     <string name="label_interface_n">网卡 %1$d</string>
     <string name="no_address">暂无地址</string>
     <string name="choose_address">选择客户端可访问的地址</string>
-    <string name="qr_description">包含 WebDAV 地址与账号密码的连接二维码</string>
+    <string name="qr_description">包含连接配置的二维码</string>
     <string name="qr_failed">二维码生成失败，请复制连接配置</string>
     <string name="close">关闭</string>
     <string name="copied">已复制</string>
@@ -68,8 +76,8 @@
     <string name="keep_grant_failed">无法保留目录权限，请重新选择</string>
     <string name="error_unreadable_folder">无法读取此目录，请重新选择</string>
     <string name="error_background_denied">系统暂时不允许后台共享，请保持应用打开后重试</string>
-    <string name="clipboard_address">WebDAV 地址</string>
-    <string name="clipboard_configuration">WebDAV 连接配置</string>
+    <string name="clipboard_address">共享地址</string>
+    <string name="clipboard_configuration">共享连接配置</string>
     <string name="copied_configuration">类型：WebDAV\n协议：HTTP\n地址：%1$s\n路径：/\n用户名：%2$s\n密码：%3$s</string>
 
     <string name="back_to_sharing">返回共享页面</string>

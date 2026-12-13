@@ -1,7 +1,6 @@
 package dev.mobilewebdav.core;
 
 import java.io.BufferedInputStream;
-import java.io.Closeable;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -19,16 +18,10 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
 /** Bounded HTTP transport shared by the Android app and the real-socket tests. */
-public final class WebDavServer implements Closeable {
-    public interface Listener {
-        void completed(String client, String method, String path, int status, long bytes, boolean interrupted);
-        void failed(String message);
-        default void connected(String client, String agent) {}
-        default void transferred(String client, String agent, long sent, long received) {}
-        default void disconnected(String client, String agent) {}
-    }
+public final class WebDavServer implements ShareServer {
+    public interface Listener extends ShareServer.Listener {}
     private final DavHandler handler;
-    private final Listener listener;
+    private final ShareServer.Listener listener;
     private final ServerSocket server = new ServerSocket();
     private final ThreadPoolExecutor workers = new ThreadPoolExecutor(0, 8, 30, TimeUnit.SECONDS,
             new SynchronousQueue<>(), r -> { Thread t = new Thread(r, "webdav-client"); t.setDaemon(true); return t; });
@@ -52,7 +45,7 @@ public final class WebDavServer implements Closeable {
         void close() { try { socket.close(); } catch (IOException ignored) {} }
     }
 
-    public WebDavServer(ResourceStore store, String username, String password, Listener listener) throws IOException {
+    public WebDavServer(ResourceStore store, String username, String password, ShareServer.Listener listener) throws IOException {
         handler = new DavHandler(store, username, password);
         this.listener = listener;
     }

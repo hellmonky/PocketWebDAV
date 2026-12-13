@@ -104,6 +104,73 @@ public class AndroidAppTest {
         assertEquals(R.string.error_port_range, config(tree, "Movies", "viewer", "pass12345", 80).validationError());
     }
 
+    @Test public void protocolSettingsMigratePersistAndValidateNfsPortsWithoutCredentials() {
+        ShareConfig legacy = config(tree, "Movies", "viewer", "pass12345", 8088);
+        legacy.save(context);
+        assertEquals(ShareConfig.Protocol.WEBDAV, ShareConfig.load(context).protocol);
+        ShareConfig nfs = new ShareConfig(legacy.folders, "", "", 2049, ShareConfig.Protocol.NFS3, 20048);
+        assertEquals(0, nfs.validationError());
+        nfs.save(context);
+        ShareConfig restored = ShareConfig.load(context);
+        assertEquals(ShareConfig.Protocol.NFS3, restored.protocol);
+        assertEquals(20048, restored.mountPort);
+        assertEquals(R.string.error_mount_port,
+                new ShareConfig(legacy.folders, "", "", 2049, ShareConfig.Protocol.NFS3, 2049).validationError());
+        assertEquals(R.string.error_mount_port,
+                new ShareConfig(legacy.folders, "", "", 2049, ShareConfig.Protocol.NFS3, 111).validationError());
+        assertEquals(ShareConfig.Protocol.NFS3, restored.withFolders(Collections.emptyList()).protocol);
+        context.getSharedPreferences("share", 0).edit().putString("protocol", "unknown").commit();
+        assertEquals(ShareConfig.Protocol.WEBDAV, ShareConfig.load(context).protocol);
+    }
+
+    @Test public void switchingProtocolsEnforcesReadOnlyUiAndPreservesDavWritePreference() {
+        ShareConfig original = config(tree, "Movies", "viewer", "pass12345", 8080);
+        original.withFolders(Collections.singletonList(original.folders.get(0).withWritable(true))).save(context);
+        ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity activity = controller.get();
+        android.widget.Spinner protocol = activity.findViewById(R.id.protocol);
+        protocol.setSelection(ShareConfig.Protocol.NFS3.ordinal());
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+        assertEquals("2049", ((EditText) activity.findViewById(R.id.port)).getText().toString());
+        assertFalse(activity.findViewById(R.id.username).isShown());
+        assertTrue(activity.findViewById(R.id.mount_port).isShown());
+        Switch permission = activity.findViewById(R.id.folder_writable);
+        assertFalse(permission.isEnabled()); assertFalse(permission.isChecked());
+        assertTrue(ShareConfig.load(context).folders.get(0).writable);
+        protocol.setSelection(ShareConfig.Protocol.SMB21.ordinal());
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+        assertEquals("1445", ((EditText) activity.findViewById(R.id.port)).getText().toString());
+        assertTrue(activity.findViewById(R.id.username).isShown());
+        assertFalse(activity.findViewById(R.id.mount_port).isShown());
+        protocol.setSelection(ShareConfig.Protocol.WEBDAV.ordinal());
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+        assertTrue(((Switch) activity.findViewById(R.id.folder_writable)).isChecked());
+        assertTrue(activity.findViewById(R.id.folder_writable).isEnabled());
+        controller.pause().stop().destroy();
+    }
+
+    @Test public void connectionConfigAndFactoryUseSelectedProtocol() throws Exception {
+        ShareConfig dav = config(tree, "Movies", "viewer", "pass12345", 8080);
+        SafResourceStore store = new SafResourceStore(context.getContentResolver(), tree);
+        for (ShareConfig.Protocol protocol : ShareConfig.Protocol.values()) {
+            ShareConfig config = new ShareConfig(dav.folders, dav.username, dav.password, protocol.defaultPort, protocol, 20048);
+            String endpoint = config.endpoint("192.168.1.2", config.folders.get(0));
+            assertTrue(config.connectionText(context, endpoint).contains(protocol.label));
+            if (protocol == ShareConfig.Protocol.NFS3) {
+                assertEquals("nfs://192.168.1.2:2049/", endpoint);
+                assertTrue(config.connectionText(context, endpoint).contains("mountport=20048"));
+                assertFalse(config.connectionText(context, endpoint).contains(config.password));
+            } else if (protocol == ShareConfig.Protocol.SMB21) {
+                assertEquals("smb://192.168.1.2:1445/Movies/", endpoint);
+            }
+            try (dev.mobilewebdav.core.ShareServer server = WebDavService.createServer(config, store, null)) {
+                assertEquals(protocol == ShareConfig.Protocol.NFS3 ? dev.mobilewebdav.core.NfsServer.class
+                        : protocol == ShareConfig.Protocol.SMB21 ? dev.mobilewebdav.core.SmbServer.class
+                        : dev.mobilewebdav.core.WebDavServer.class, server.getClass());
+            }
+        }
+    }
+
     @Test public void safMapsNullMetadataAndResolvesOnlyActualChildren() throws Exception {
         SafResourceStore store = new SafResourceStore(context.getContentResolver(), tree);
         ResourceStore.Node root = store.root();
@@ -361,12 +428,30 @@ public class AndroidAppTest {
         assertSame(toggle, controller.get().findViewById(R.id.share_toggle));
         controller.pause().stop().destroy();
     }
+    @Test public void installedVersionIsVisibleOutsideScrollOnSetupAndSharingPages() throws Exception {
+        ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class).setup();
+        TextView title = controller.get().findViewById(R.id.brand_title);
+        android.content.pm.PackageInfo installed = context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
+        assertEquals(BuildConfig.VERSION_NAME, installed.versionName);
+        assertEquals(BuildConfig.VERSION_CODE, installed.versionCode);
+        assertEquals("Pocket WebDAV " + installed.versionName, title.getText().toString());
+        assertTrue(title.isShown());
+        for (android.view.ViewParent parent = title.getParent(); parent != null; parent = parent.getParent())
+            assertFalse(parent instanceof android.widget.ScrollView);
+        ServerState.running = true;
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(Duration.ofSeconds(1));
+        assertSame(title, controller.get().findViewById(R.id.brand_title));
+        assertTrue(title.isShown());
+        assertEquals("Pocket WebDAV " + installed.versionName, title.getText().toString());
+        controller.pause().stop().destroy();
+    }
     @Test @Config(qualifiers = "zh-rCN")
     public void interfaceLanguageFollowsTheSystemLocale() {
         config(tree, "Movies", "viewer", "pass12345", 8080).save(context);
         ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class).setup();
         MainActivity activity = controller.get();
-        assertEquals("口袋 WebDAV", ((TextView) activity.findViewById(R.id.brand_title)).getText().toString());
+        assertEquals("口袋 WebDAV " + BuildConfig.VERSION_NAME,
+                ((TextView) activity.findViewById(R.id.brand_title)).getText().toString());
         assertEquals("开始共享", ((TextView) activity.findViewById(R.id.share_toggle)).getText().toString());
         ServerState.running = true;
         ServerState.connected("192.168.1.2", "Test Player");
@@ -401,12 +486,43 @@ public class AndroidAppTest {
                 Thread.sleep(10);
             }
             assertTrue(ServerState.running);
-            assertEquals("1 folder · port " + port + " · 0 writable", notificationText());
+            assertEquals("WebDAV · 1 folder · port " + port + " · 0 writable", notificationText());
             RuntimeEnvironment.setQualifiers("zh-rCN");
             // The system delivers a configuration change to a running service.
             controller.get().onConfigurationChanged(RuntimeEnvironment.getApplication().getResources().getConfiguration());
-            assertEquals("1 个目录 · 端口 " + port + " · 0 个可写", notificationText());
+            assertEquals("WebDAV · 1 个目录 · 端口 " + port + " · 0 个可写", notificationText());
         } finally { controller.destroy(); }
+    }
+    @Test public void readOnlyServicesIgnoreDavWriteGrantAndRestoreIpRulesBeforeListening() throws Exception {
+        ShareConfig original = config(tree, "Movies", "viewer", "pass12345", 8080);
+        List<SharedFolder> folders = Collections.singletonList(original.folders.get(0).withWritable(true));
+        for (ShareConfig.Protocol protocol : new ShareConfig.Protocol[]{ShareConfig.Protocol.NFS3, ShareConfig.Protocol.SMB21}) {
+            int port, mountPort;
+            try (java.net.ServerSocket data = new java.net.ServerSocket(0);
+                 java.net.ServerSocket mount = new java.net.ServerSocket(0)) {
+                port = data.getLocalPort(); mountPort = mount.getLocalPort();
+            }
+            new ShareConfig(folders, "viewer", "pass12345", port, protocol, mountPort).save(context);
+            context.getSharedPreferences("device_access", 0).edit()
+                    .putStringSet("disabled_ips", Collections.singleton("127.0.0.1")).commit();
+            ServiceController<WebDavService> controller = Robolectric.buildService(WebDavService.class,
+                    new Intent(context, WebDavService.class).setAction(WebDavService.ACTION_START)).create().startCommand(0, 0);
+            try {
+                for (int i = 0; i < 200 && !ServerState.running; i++) {
+                    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+                    Thread.sleep(10);
+                }
+                assertTrue(ServerState.running);
+                assertFalse(ServerState.server.isClientEnabled("127.0.0.1"));
+                assertTrue(notificationText().startsWith(protocol.label));
+                assertTrue(notificationText().endsWith("0 writable"));
+                assertTrue(ShareConfig.load(context).folders.get(0).writable);
+            } finally { controller.destroy(); }
+            assertNull(ServerState.server); assertFalse(ServerState.running); assertFalse(ServerState.starting);
+            try (java.net.ServerSocket rebound = new java.net.ServerSocket(port)) { assertEquals(port, rebound.getLocalPort()); }
+            if (protocol == ShareConfig.Protocol.NFS3)
+                try (java.net.ServerSocket rebound = new java.net.ServerSocket(mountPort)) { assertEquals(mountPort, rebound.getLocalPort()); }
+        }
     }
     private static String notificationText() {
         android.app.NotificationManager manager = RuntimeEnvironment.getApplication()
@@ -439,6 +555,10 @@ public class AndroidAppTest {
         titleGroup.getLocationOnScreen(title); action.getLocationOnScreen(toggle);
         assertTrue(Math.abs(title[1] + titleGroup.getHeight() / 2 - toggle[1] - action.getHeight() / 2) <= 1);
         assertTrue(action.getHeight() >= Math.round(48 * density));
+        TextView brand = activity.findViewById(R.id.brand_title);
+        assertEquals(1, brand.getLineCount());
+        assertEquals(brand.getText().length(), brand.getLayout().getLineEnd(0));
+        assertTrue(brand.getLayout().getLineWidth(0) <= brand.getWidth());
         int left = -1;
         for (int id : new int[]{R.id.addresses, R.id.network_name, R.id.connection_username, R.id.connection_password}) {
             View value = activity.findViewById(id);
