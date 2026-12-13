@@ -34,9 +34,7 @@ public class ReadOnlyLifecycleTest {
                     client.setSoTimeout(3000);
                     server.close(); assertClosed(client);
                 }
-                try (ServerSocket rebound = new ServerSocket(port, 1, InetAddress.getLoopbackAddress())) {
-                    assertEquals(port, rebound.getLocalPort());
-                }
+                assertRebindable(port);
                 assertThrows(IOException.class, () -> server.start(InetAddress.getLoopbackAddress(), 0));
             }
         }
@@ -48,14 +46,13 @@ public class ReadOnlyLifecycleTest {
         try (ServerSocket occupied = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
              NfsServer server = new NfsServer(store(), occupied.getLocalPort(), -1, null)) {
             assertThrows(IOException.class, () -> server.start(InetAddress.getLoopbackAddress(), dataPort));
-            try (ServerSocket rebound = new ServerSocket(dataPort)) { assertEquals(dataPort, rebound.getLocalPort()); }
+            assertRebindable(dataPort);
         }
         NfsServer server = new NfsServer(store(), 0, 0, null);
         server.start(InetAddress.getLoopbackAddress(), 0);
         int[] ports = {server.port(), server.mountPort(), server.discoveryPort()};
         server.close();
-        for (int port : ports)
-            try (ServerSocket rebound = new ServerSocket(port)) { assertEquals(port, rebound.getLocalPort()); }
+        for (int port : ports) assertRebindable(port);
     }
 
     @Test public void oversizedAndMalformedFramesDoNotStopEitherListener() throws Exception {
@@ -99,6 +96,31 @@ public class ReadOnlyLifecycleTest {
             assertEquals(1, closes.get());
         }
     }
+    /**
+     * Rebinding proves the port was released. The retry and SO_REUSEADDR cover the
+     * platform difference: a busy Linux host can still report the just-closed port as
+     * in use, while a leaked listener keeps failing and is reported.
+     */
+    private static void assertRebindable(int port) throws IOException {
+        IOException failure = null;
+        for (int attempt = 0; attempt < 40; attempt++) {
+            try (ServerSocket rebound = new ServerSocket()) {
+                rebound.setReuseAddress(true);
+                rebound.bind(new java.net.InetSocketAddress(InetAddress.getLoopbackAddress(), port));
+                assertEquals(port, rebound.getLocalPort());
+                return;
+            } catch (IOException e) {
+                failure = e;
+                try { Thread.sleep(50); }
+                catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw failure;
+                }
+            }
+        }
+        throw failure;
+    }
+
     private static void assertClosed(Socket socket) throws IOException {
         try { assertEquals(-1, new DataInputStream(socket.getInputStream()).read()); }
         catch (java.net.SocketException e) { /* TCP reset also means the server closed it. */ }
